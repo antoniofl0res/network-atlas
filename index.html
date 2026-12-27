@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#102b30">
+  <meta name="description" content="An interactive 3D learning laboratory for exploring how contact networks and infection dynamics interact.">
+  <title>Network Atlas — 3D Infection Lab</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23102b30'/%3E%3Ccircle cx='10' cy='10' r='3' fill='%23ff8d70'/%3E%3Ccircle cx='22' cy='22' r='3' fill='%2370d1ed'/%3E%3Cpath d='M12 12l8 8M21 8l-9 2M11 13l1 10' stroke='%23d7e8e4' stroke-width='1.5'/%3E%3C/svg%3E">
+</head>
+<body>
+  <a class="skip-link" href="#simulator">Skip to simulator</a>
+  <header class="app-header">
+    <a class="brand" href="./" aria-label="Network Atlas home">
+      <span class="brand-mark"><i data-lucide="waypoints"></i></span>
+      <span><strong>Network Atlas</strong><small>3D infection lab</small></span>
+    </a>
+    <div class="header-actions">
+      <span class="model-tag"><span class="status-dot"></span> Synchronous SI model</span>
+      <button class="button button-quiet" id="openExperimentBtn" type="button"><i data-lucide="flask-conical"></i><span>Repeat experiment</span></button>
+      <button class="button button-quiet" id="openModelBtn" type="button"><i data-lucide="book-open"></i><span>Model & assumptions</span></button>
+    </div>
+  </header>
+
+  <main id="simulator" class="app-main">
+    <section class="scenario-bar" aria-label="Scenario selection">
+      <div class="scenario-intro">
+        <span class="section-kicker">Start with a question</span>
+        <strong>Choose a scenario, change one thing, and observe.</strong>
+      </div>
+      <div class="preset-list" role="group" aria-label="Scenario presets">
+        <button class="preset active" type="button" data-preset="mixing">Different starts</button>
+        <button class="preset" type="button" data-preset="random">Random mixing</button>
+        <button class="preset" type="button" data-preset="unequal">Unequal k & p</button>
+        <button class="preset" type="button" data-preset="minority">Small group B</button>
+        <button class="preset" type="button" data-preset="equal">Equal baseline</button>
+      </div>
+      <label class="seed-control" for="seedInput"><span>Run seed</span><input id="seedInput" type="number" min="1" max="999999" step="1" value="271828" inputmode="numeric"></label>
+    </section>
+
+    <section class="metric-grid" aria-label="Live outbreak metrics" aria-live="polite">
+      <article class="metric metric-a">
+        <div class="metric-label"><span class="shape shape-circle"></span> Group A · infected now</div>
+        <div class="metric-value"><span id="metricA">0%</span><small id="metricACount">0 people</small></div>
+        <div class="metric-foot">Next-step risk <strong id="riskA">0%</strong></div>
+      </article>
+      <article class="metric metric-b">
+        <div class="metric-label"><span class="shape shape-square"></span> Group B · infected now</div>
+        <div class="metric-value"><span id="metricB">0%</span><small id="metricBCount">0 people</small></div>
+        <div class="metric-foot">Next-step risk <strong id="riskB">0%</strong></div>
+      </article>
+      <article class="metric">
+        <div class="metric-label">Cumulative infection gap <span class="info-tip" title="New infections among people who were initially susceptible, A minus B.">i</span></div>
+        <div class="metric-value"><span id="metricGap">0.0 pp</span><small>A − B</small></div>
+        <div class="metric-foot">A <strong id="cumA">0%</strong> · B <strong id="cumB">0%</strong></div>
+      </article>
+      <article class="metric">
+        <div class="metric-label">Cross-group connections</div>
+        <div class="metric-value"><span id="metricEdges">0</span><small id="edgeRatio">0 within</small></div>
+        <div class="metric-foot">Realized mixing <strong id="actualMixing">0.00 / 0.00</strong></div>
+      </article>
+    </section>
+
+    <div class="workspace">
+      <aside class="panel control-panel" aria-label="Simulation controls">
+        <div class="panel-heading">
+          <div><span class="section-kicker">Laboratory controls</span><h2>Design the network</h2></div>
+          <button class="icon-button" id="newNetworkBtn" type="button" title="Generate a new network" aria-label="Generate a new network"><i data-lucide="refresh-cw"></i></button>
+        </div>
+
+        <div class="group-heading" aria-hidden="true"><span><span class="shape shape-circle"></span> Group A</span><span><span class="shape shape-square"></span> Group B</span></div>
+
+        <details class="control-section" open>
+          <summary>Population & mixing <i data-lucide="chevron-down"></i></summary>
+          <div class="control-section-body">
+            <div class="dual-control">
+              <div class="control-label"><label>People <span class="formula">n<sub>g</sub></span></label><span class="control-hint">50–1,000 per group</span></div>
+              <div class="dual-values"><output id="valNA" for="sliderNA">420</output><output id="valNB" for="sliderNB">140</output></div>
+              <div class="dual-inputs"><input id="sliderNA" data-param="nA" type="range" min="50" max="1000" step="10" value="420" aria-label="Group A population"><input id="sliderNB" data-param="nB" type="range" min="50" max="1000" step="10" value="140" aria-label="Group B population"></div>
+            </div>
+            <div class="dual-control">
+              <div class="control-label"><label>Same-group ties <span class="formula">s<sub>g</sub></span></label><span class="control-hint">Share of contacts</span></div>
+              <div class="dual-values"><output id="valSA" for="sliderSA">0.90</output><output id="valSB" for="sliderSB">0.70</output></div>
+              <div class="dual-inputs"><input id="sliderSA" data-param="sA" data-driver="A" type="range" min="0" max="1" step="0.01" value="0.9" aria-label="Group A same-group contact share"><input id="sliderSB" data-param="sB" data-driver="B" type="range" min="0" max="1" step="0.01" value="0.7" aria-label="Group B same-group contact share"></div>
+              <p class="feasibility" id="feasibilityNote">Cross-group ties are balanced automatically.</p>
+            </div>
+            <div class="dual-control">
+              <div class="control-label"><label>Contacts per person <span class="formula">k<sub>g</sub></span></label><span class="control-hint">Target average</span></div>
+              <div class="dual-values"><output id="valKA" for="sliderKA">6</output><output id="valKB" for="sliderKB">6</output></div>
+              <div class="dual-inputs"><input id="sliderKA" data-param="kA" type="range" min="1" max="16" step="1" value="6" aria-label="Group A contacts per person"><input id="sliderKB" data-param="kB" type="range" min="1" max="16" step="1" value="6" aria-label="Group B contacts per person"></div>
+            </div>
+          </div>
+        </details>
+
+        <details class="control-section" open>
+          <summary>Infection & transmission <i data-lucide="chevron-down"></i></summary>
+          <div class="control-section-body">
+            <div class="dual-control">
+              <div class="control-label"><label>Initially infected <span class="formula">c<sub>g</sub></span></label><span class="control-hint">Seeds at t = 0</span></div>
+              <div class="dual-values"><output id="valCA" for="sliderCA">12%</output><output id="valCB" for="sliderCB">32%</output></div>
+              <div class="dual-inputs"><input id="sliderCA" data-param="cA" type="range" min="0" max="1" step="0.01" value="0.12" aria-label="Group A initial infection share"><input id="sliderCB" data-param="cB" type="range" min="0" max="1" step="0.01" value="0.32" aria-label="Group B initial infection share"></div>
+            </div>
+            <div class="dual-control">
+              <div class="control-label"><label>Transmission per contact <span class="formula">p<sub>g</sub></span></label><span class="control-hint">log₁₀(%) scale</span></div>
+              <div class="dual-values"><output id="valPA" for="sliderPA">12%</output><output id="valPB" for="sliderPB">12%</output></div>
+              <div class="dual-inputs"><input id="sliderPA" data-param="pA" data-log-probability="true" type="range" min="-2" max="2" step="0.05" value="1.08" aria-label="Group A transmission probability per infectious contact, logarithmic scale"><input id="sliderPB" data-param="pB" data-log-probability="true" type="range" min="-2" max="2" step="0.05" value="1.08" aria-label="Group B transmission probability per infectious contact, logarithmic scale"></div>
+              <div class="range-scale" aria-hidden="true"><span>0.01%</span><span>0.1%</span><span>1%</span><span>10%</span><span>100%</span></div>
+            </div>
+          </div>
+        </details>
+
+        <details class="control-section">
+          <summary>3D display <i data-lucide="chevron-down"></i></summary>
+          <div class="control-section-body toggle-list">
+            <label class="toggle-row"><span>Cross-group ties</span><input id="displayCross" type="checkbox" checked><span class="toggle-track"></span></label>
+            <label class="toggle-row"><span>Infection glow</span><input id="displayGlow" type="checkbox" checked><span class="toggle-track"></span></label>
+            <label class="toggle-row"><span>Group labels</span><input id="displayLabels" type="checkbox" checked><span class="toggle-track"></span></label>
+            <label class="toggle-row"><span>Slow camera orbit</span><input id="displayRotate" type="checkbox"><span class="toggle-track"></span></label>
+          </div>
+        </details>
+
+        <div class="mean-field-note">
+          <div><i data-lucide="sigma"></i><strong>Mean-field check</strong></div>
+          <p>At t = 0, predicted infection chance:</p>
+          <div class="mean-field-values"><span>A <strong id="theoryA">0%</strong></span><span>B <strong id="theoryB">0%</strong></span></div>
+          <small>This approximation uses target degrees and initial prevalence; the live risk uses the realized network.</small>
+        </div>
+      </aside>
+
+      <section class="stage-column" aria-label="3D outbreak simulation">
+        <div class="scene-card">
+          <div class="scene-toolbar">
+            <div><span class="live-indicator"><span></span> Live network</span><strong id="sceneScenario">Different starting conditions</strong></div>
+            <div class="scene-actions">
+              <button class="scene-button" id="resetViewBtn" type="button"><i data-lucide="scan"></i><span>Reset view</span></button>
+              <button class="scene-button" id="sceneHelpBtn" type="button" aria-label="Show 3D navigation help" title="Navigation help"><i data-lucide="circle-help"></i></button>
+            </div>
+          </div>
+          <div id="sceneContainer" class="scene-container">
+            <div class="scene-loading" id="sceneLoading"><span class="loading-orbit"></span><strong>Building the contact network…</strong></div>
+            <div class="node-tooltip hidden" id="nodeTooltip" role="tooltip"></div>
+            <div class="scene-navigation" id="sceneNavigation"><i data-lucide="mouse-pointer-2"></i><span>Drag to orbit · Scroll to zoom · Click a person to inspect</span></div>
+          </div>
+          <div class="scene-footer">
+            <div class="scene-legend" aria-label="Network legend">
+              <span><span class="shape shape-circle"></span> A</span>
+              <span><span class="shape shape-square"></span> B</span>
+              <span><span class="glow-dot"></span> Infectious</span>
+              <span><span class="dashed-line"></span> Cross-group</span>
+            </div>
+            <span class="render-stats" id="renderStats">Preparing 3D renderer</span>
+          </div>
+        </div>
+
+        <div class="playback-card">
+          <div class="playback-buttons">
+            <button class="button button-primary" id="playBtn" type="button"><i data-lucide="play"></i><span>Play outbreak</span></button>
+            <button class="button button-secondary" id="stepBtn" type="button"><i data-lucide="step-forward"></i><span>Step</span></button>
+            <button class="button button-quiet" id="resetBtn" type="button"><i data-lucide="rotate-ccw"></i><span>Reset</span></button>
+          </div>
+          <div class="timeline-status"><span id="stepLabel">Step 0 of 250</span><div class="step-track"><span id="stepProgress"></span></div></div>
+          <label class="speed-control" for="speedSelect">Speed<select id="speedSelect"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+        </div>
+
+        <article class="panel chart-card">
+          <div class="panel-heading compact">
+            <div><span class="section-kicker">Evidence over time</span><h2>New infections among the initially susceptible</h2></div>
+            <div class="chart-actions">
+              <button class="button button-quiet small" id="downloadScenarioBtn" type="button" title="Download the complete scenario at the current step as JSON"><i data-lucide="file-json"></i><span>Scenario</span></button>
+              <button class="button button-quiet small" id="downloadBtn" type="button" title="Download outbreak history as CSV"><i data-lucide="download"></i><span>CSV</span></button>
+            </div>
+          </div>
+          <div class="chart-wrap"><canvas id="trajectoryChart" role="img" aria-label="Line chart of cumulative new infections over time for groups A and B"></canvas></div>
+          <details class="data-table-details"><summary>View chart data</summary><div class="table-scroll"><table><thead><tr><th>Step</th><th>Group A</th><th>Group B</th></tr></thead><tbody id="trajectoryTable"></tbody></table></div></details>
+        </article>
+      </section>
+
+      <aside class="learn-column">
+        <section class="panel lesson-card" aria-labelledby="lessonTitle">
+          <div class="lesson-top"><span class="section-kicker">Guided investigation</span><div class="lesson-tabs" role="group" aria-label="Investigation selection"><button class="active" data-lesson="0" type="button" aria-label="Investigation 1">1</button><button data-lesson="1" type="button" aria-label="Investigation 2">2</button><button data-lesson="2" type="button" aria-label="Investigation 3">3</button></div></div>
+          <h2 id="lessonTitle">Does where an outbreak starts matter?</h2>
+          <p id="lessonDescription">Both groups have the same contact count and per-contact transmission chance. Only their starting prevalence and mixing patterns differ.</p>
+          <div class="prediction-box" id="predictionBox">
+            <strong id="predictionQuestion">After 8 steps, which group will have more new infections?</strong>
+            <div class="prediction-options" role="group" aria-label="Your prediction">
+              <button type="button" data-prediction="A">Group A</button><button type="button" data-prediction="B">Group B</button><button type="button" data-prediction="similar">About equal</button>
+            </div>
+            <button class="button button-lesson" id="testPredictionBtn" type="button" disabled><i data-lucide="play"></i><span>Test my prediction</span></button>
+          </div>
+          <div class="lesson-feedback hidden" id="lessonFeedback" tabindex="-1" aria-live="polite"></div>
+          <div class="lesson-prompt"><i data-lucide="lightbulb"></i><p id="lessonPrompt"><strong>Try next:</strong> move Group A’s same-group ties toward random mixing. What changes, and what stays fixed?</p></div>
+        </section>
+
+        <section class="panel insight-card" aria-labelledby="insightTitle">
+          <div class="panel-heading compact"><div><span class="section-kicker">Read the evidence</span><h2 id="insightTitle">What the numbers say</h2></div><i data-lucide="scan-eye"></i></div>
+          <p id="dynamicInsight">Run one step to compare exposure, individual risk, and the group-level outcome.</p>
+          <div class="exposure-bars">
+            <div><span>Infectious contacts · A</span><strong id="exposureA">0%</strong><div><span id="exposureBarA"></span></div></div>
+            <div><span>Infectious contacts · B</span><strong id="exposureB">0%</strong><div><span id="exposureBarB"></span></div></div>
+          </div>
+          <p class="causal-note"><strong>Careful:</strong> a group difference is not, by itself, evidence of different inherent susceptibility.</p>
+        </section>
+
+        <section class="panel person-card" aria-labelledby="personTitle">
+          <div class="panel-heading compact"><div><span class="section-kicker">Individual view</span><h2 id="personTitle">Selected person</h2></div><i data-lucide="user-round"></i></div>
+          <div id="personEmpty" class="person-empty"><i data-lucide="mouse-pointer-2"></i><p>Select a sphere or cube in the 3D network. You can also focus the scene and use the arrow keys.</p></div>
+          <div id="personDetails" class="person-details hidden">
+            <div class="person-id"><span id="personShape" class="shape shape-circle"></span><strong id="personName">Person A-1</strong><span id="personStatus">Susceptible</span></div>
+            <dl><div><dt>Contacts</dt><dd id="personDegree">0</dd></div><div><dt>Infectious contacts</dt><dd id="personInfectious">0</dd></div><div><dt>Exposure</dt><dd id="personExposure">0%</dd></div><div><dt>Chance next step</dt><dd id="personRisk">0%</dd></div></dl>
+            <button class="button button-secondary full" id="toggleInfectionBtn" type="button"><i data-lucide="plus"></i><span>Toggle initial infection</span></button>
+            <small id="toggleHint">Available at t = 0. Reset the outbreak to edit initial infections.</small>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </main>
+
+  <footer class="app-footer"><span>Built for exploration, not outbreak forecasting.</span><span>Static network · No recovery · Independent transmission draws</span></footer>
+
+  <dialog id="modelDialog" class="modal">
+    <div class="modal-header"><div><span class="section-kicker">Read before interpreting</span><h2>Model & assumptions</h2></div><button class="icon-button dialog-close" type="button" aria-label="Close model notes"><i data-lucide="x"></i></button></div>
+    <div class="modal-body model-notes">
+      <section><h3>What one step means</h3><p>At each synchronous step, every susceptible person draws one independent transmission chance for each infectious contact. New cases become infectious in the next step. Infected people remain infectious; this is an SI model with no recovery or removal.</p><div class="equation">P(infection) = 1 − (1 − p<sub>g</sub>)<sup>m</sup><span>m = number of infectious contacts</span></div></section>
+      <section><h3>How the network is built</h3><p>People have a target number of contacts. Half-links are paired within and between groups without checking every possible pair. Duplicate links and self-links are rejected, so realized degree and mixing can differ slightly from the sliders. Cross-group links are reciprocal.</p><div class="equation">n<sub>A</sub>k<sub>A</sub>(1 − s<sub>A</sub>) ≈ n<sub>B</sub>k<sub>B</sub>(1 − s<sub>B</sub>)<span>The interface balances the requested cross-group contact volume.</span></div></section>
+      <section><h3>Theory versus observation</h3><p>The mean-field value treats each contact as an independent draw from the initial group prevalence. The live network instead uses actual neighbors and current infections. One-step mean-field risk and cumulative observed infection are different quantities and should not be expected to match exactly.</p><div class="equation">e<sub>g</sub> = s<sub>g</sub>c<sub>g</sub> + (1 − s<sub>g</sub>)c<sub>−g</sub><span>P ≈ 1 − (1 − p<sub>g</sub>e<sub>g</sub>)<sup>k<sub>g</sub></sup></span></div></section>
+      <section><h3>Limits for learning and inference</h3><ul><li>Group labels represent categories in a model, not biological attributes.</li><li>A raw group gap describes an outcome; it does not identify its cause.</li><li>Outcomes on a contact network are dependent. Ordinary individual-level confidence intervals can be misleading.</li><li>This prototype omits recovery, changing contacts, vaccination, testing, and intervention behavior.</li></ul></section>
+    </div>
+    <div class="modal-footer"><button class="button button-primary dialog-close" type="button">Return to the lab</button></div>
+  </dialog>
+
+  <dialog id="experimentDialog" class="modal experiment-modal">
+    <div class="modal-header"><div><span class="section-kicker">Controlled replication</span><h2>Repeat this experiment</h2></div><button class="icon-button dialog-close" type="button" aria-label="Close repeated experiment"><i data-lucide="x"></i></button></div>
+    <div class="modal-body">
+      <p>Run the current settings with 30 different network-and-outbreak seeds. Each replicate lasts 8 steps. The distribution shows variation across runs, not a causal confidence interval.</p>
+      <div class="experiment-summary" id="experimentSetup">Current scenario · 30 replicates · 8 steps</div>
+      <button class="button button-primary" id="runExperimentBtn" type="button"><i data-lucide="flask-conical"></i><span>Run 30 replicates</span></button>
+      <div class="experiment-progress hidden" id="experimentProgress"><div><span id="experimentProgressLabel">Running 0 of 30</span><span>Computing in the background</span></div><div><span id="experimentProgressBar"></span></div></div>
+      <div id="experimentEmpty" class="experiment-empty"><i data-lucide="bar-chart-3"></i><p>Your repeated-run distribution will appear here.</p></div>
+      <div id="experimentResults" class="experiment-results hidden">
+        <div class="replicate-metrics"><div><span>Mean gap</span><strong id="replicateGap">0 pp</strong></div><div><span>Middle 90% of runs</span><strong id="replicateInterval">0 to 0 pp</strong></div><div><span>Mean A / B</span><strong id="replicateMeans">0% / 0%</strong></div></div>
+        <div class="histogram-wrap"><canvas id="replicateChart" role="img" aria-label="Histogram of infection gaps across repeated simulation runs"></canvas></div>
+        <p id="replicateInterpretation"></p>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,360 @@
+export const GROUP = { A: 0, B: 1 };
+export const MAX_STEPS = 250;
+
+export const PRESETS = {
+  mixing: {
+    label: 'Different starting conditions',
+    nA: 420, nB: 140, sA: 0.90, sB: 0.70, cA: 0.12, cB: 0.32,
+    kA: 6, kB: 6, pA: 0.12, pB: 0.12,
+  },
+  random: {
+    label: 'Population-proportional mixing',
+    nA: 420, nB: 140, sA: 0.75, sB: 0.25, cA: 0.12, cB: 0.32,
+    kA: 6, kB: 6, pA: 0.12, pB: 0.12,
+  },
+  unequal: {
+    label: 'Unequal contacts & transmission',
+    nA: 420, nB: 140, sA: 0.88, sB: 0.80, cA: 0.15, cB: 0.25,
+    kA: 5, kB: 9, pA: 0.06, pB: 0.24,
+  },
+  equal: {
+    label: 'Equal-parameter baseline',
+    nA: 420, nB: 140, sA: 0.90, sB: 0.70, cA: 0.15, cB: 0.15,
+    kA: 6, kB: 6, pA: 0.12, pB: 0.12,
+  },
+  minority: {
+    label: 'High prevalence in a small group',
+    nA: 520, nB: 80, sA: 0.94, sB: 0.61, cA: 0.05, cB: 0.40,
+    kA: 6, kB: 6, pA: 0.12, pB: 0.12,
+  },
+};
+
+export function mulberry32(seed) {
+  let value = seed >>> 0;
+  const random = () => {
+    value = (value + 0x6d2b79f5) | 0;
+    let t = Math.imul(value ^ (value >>> 15), 1 | value);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  random.getState = () => value >>> 0;
+  return random;
+}
+
+export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+export const percent = (value, digits = 1) => `${(value * 100).toFixed(digits)}%`;
+export const signedPP = (value) => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)} pp`;
+export const log10ToProbability = (value) => clamp(10 ** value / 100, 0.0001, 1);
+export const probabilityToLog10 = (value) => Math.log10(clamp(value, 0.0001, 1) * 100);
+export function formatProbability(value) {
+  const percentage = value * 100;
+  if (percentage >= 99.95) return '100%';
+  if (percentage >= 10) return `${percentage.toFixed(1)}%`;
+  if (percentage >= 0.1) return `${percentage.toFixed(2)}%`;
+  if (percentage >= 0.001) return `${percentage.toFixed(3)}%`;
+  return percentage > 0 ? `${percentage.toFixed(4)}%` : '0%';
+}
+
+export function minimumMixing(group, params) {
+  const stubsA = params.nA * params.kA;
+  const stubsB = params.nB * params.kB;
+  if (group === 'A') return stubsA > stubsB ? 1 - stubsB / stubsA : 0;
+  return stubsB > stubsA ? 1 - stubsA / stubsB : 0;
+}
+
+export function balanceMixing(params, driver = 'A') {
+  const next = { ...params };
+  const stubsA = next.nA * next.kA;
+  const stubsB = next.nB * next.kB;
+  if (driver === 'A') {
+    next.sA = clamp(next.sA, minimumMixing('A', next), 1);
+    next.sB = clamp(1 - (stubsA / stubsB) * (1 - next.sA), 0, 1);
+  } else {
+    next.sB = clamp(next.sB, minimumMixing('B', next), 1);
+    next.sA = clamp(1 - (stubsB / stubsA) * (1 - next.sB), 0, 1);
+  }
+  return next;
+}
+
+function shuffle(items, random) {
+  for (let i = items.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    [items[i], items[j]] = [items[j], items[i]];
+  }
+  return items;
+}
+
+function pairStubs(stubs, edges, edgeKeys, random) {
+  shuffle(stubs, random);
+  let unmatched = 0;
+  while (stubs.length > 1) {
+    const a = stubs.pop();
+    let partnerIndex = -1;
+    const attempts = Math.min(40, stubs.length);
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const index = Math.floor(random() * stubs.length);
+      const b = stubs[index];
+      const key = a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
+      if (a !== b && !edgeKeys.has(key)) {
+        partnerIndex = index;
+        edgeKeys.add(key);
+        edges.push({ a, b, cross: a.group !== b.group });
+        break;
+      }
+    }
+    if (partnerIndex >= 0) {
+      stubs[partnerIndex] = stubs[stubs.length - 1];
+      stubs.pop();
+    } else unmatched += 1;
+  }
+  return unmatched + (stubs.length % 2);
+}
+
+function createPositions(nodes, random) {
+  const counts = [nodes.filter((node) => node.group === 'A').length, nodes.filter((node) => node.group === 'B').length];
+  const indices = [0, 0];
+  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  for (const node of nodes) {
+    const groupIndex = node.group === 'A' ? 0 : 1;
+    const i = indices[groupIndex]++;
+    const n = counts[groupIndex];
+    const y = 1 - (2 * (i + 0.5)) / n;
+    const radial = Math.sqrt(Math.max(0, 1 - y * y));
+    const theta = goldenAngle * i + (random() - 0.5) * 0.22;
+    const radius = clamp(1.55 * Math.cbrt(n / 260), 1.1, 2.35);
+    const shell = 0.38 + 0.62 * Math.cbrt(random());
+    node.position = {
+      x: (groupIndex === 0 ? -3.15 : 3.15) + Math.cos(theta) * radial * radius * shell,
+      y: y * radius * shell,
+      z: Math.sin(theta) * radial * radius * shell,
+    };
+  }
+}
+
+export function buildNetwork(params, seed = 1) {
+  const random = mulberry32(seed);
+  const nodes = [];
+  for (let i = 0; i < params.nA; i += 1) {
+    nodes.push({ id: i, group: 'A', degree: params.kA, neighbors: [], infected: false, initial: false, infectedAt: null, exposure: 0, infectiousNeighbors: 0, risk: 0 });
+  }
+  for (let i = 0; i < params.nB; i += 1) {
+    nodes.push({ id: params.nA + i, group: 'B', degree: params.kB, neighbors: [], infected: false, initial: false, infectedAt: null, exposure: 0, infectiousNeighbors: 0, risk: 0 });
+  }
+
+  const totals = [params.nA * params.kA, params.nB * params.kB];
+  if (totals[0] % 2 !== totals[1] % 2) {
+    const oddGroup = totals[0] % 2 ? 0 : 1;
+    const first = nodes.find((node) => node.group === (oddGroup === 0 ? 'A' : 'B'));
+    first.degree += 1;
+    totals[oddGroup] += 1;
+  }
+
+  const wantedCross = ((1 - params.sA) * params.nA * params.kA + (1 - params.sB) * params.nB * params.kB) / 2;
+  let crossCount = clamp(Math.round(wantedCross), 0, Math.min(totals[0], totals[1]));
+  if ((crossCount - totals[0]) % 2 !== 0) {
+    const alternatives = [crossCount - 1, crossCount + 1].filter((value) => value >= 0 && value <= Math.min(totals[0], totals[1]));
+    crossCount = alternatives.sort((a, b) => Math.abs(a - wantedCross) - Math.abs(b - wantedCross))[0];
+  }
+
+  const groupNodes = [nodes.filter((node) => node.group === 'A'), nodes.filter((node) => node.group === 'B')];
+  const crossStubs = [[], []];
+  for (let g = 0; g < 2; g += 1) {
+    const candidates = shuffle([...groupNodes[g]], random);
+    for (const node of candidates) node.crossDegree = 0;
+    let remaining = crossCount;
+    for (const node of candidates) {
+      if (remaining <= 0) break;
+      const assigned = Math.min(node.degree, Math.max(1, Math.round(remaining / Math.max(1, candidates.length / 3))));
+      for (let j = 0; j < assigned; j += 1) crossStubs[g].push(node);
+      node.crossDegree = assigned;
+      remaining -= assigned;
+    }
+    while (remaining > 0) {
+      const available = candidates.filter((node) => node.crossDegree < node.degree);
+      if (!available.length) break;
+      const node = available[Math.floor(random() * available.length)];
+      node.crossDegree += 1;
+      crossStubs[g].push(node);
+      remaining -= 1;
+    }
+  }
+
+  const edges = [];
+  const edgeKeys = new Set();
+  // Pair cross-group stubs directly so every edge joins A to B.
+  const aCross = shuffle([...crossStubs[0]], random);
+  const bCross = shuffle([...crossStubs[1]], random);
+  let unmatched = 0;
+  const bPool = [...bCross];
+  for (const a of aCross) {
+    let matched = false;
+    const attempts = Math.min(50, bPool.length);
+    for (let attempt = 0; attempt < attempts; attempt += 1) {
+      const index = Math.floor(random() * bPool.length);
+      const b = bPool[index];
+      const key = `${a.id}:${b.id}`;
+      if (!edgeKeys.has(key)) {
+        edgeKeys.add(key);
+        edges.push({ a, b, cross: true });
+        bPool[index] = bPool[bPool.length - 1];
+        bPool.pop();
+        matched = true;
+        break;
+      }
+    }
+    if (!matched) unmatched += 1;
+  }
+  unmatched += bPool.length;
+
+  for (let g = 0; g < 2; g += 1) {
+    const sameStubs = [];
+    for (const node of groupNodes[g]) {
+      const sameDegree = Math.max(0, node.degree - node.crossDegree);
+      for (let j = 0; j < sameDegree; j += 1) sameStubs.push(node);
+    }
+    unmatched += pairStubs(sameStubs, edges, edgeKeys, random);
+  }
+
+  for (const node of nodes) {
+    node.neighbors.length = 0;
+    delete node.crossDegree;
+  }
+  for (const edge of edges) {
+    edge.a.neighbors.push(edge.b);
+    edge.b.neighbors.push(edge.a);
+  }
+  createPositions(nodes, random);
+
+  const seedCount = [Math.round(params.nA * params.cA), Math.round(params.nB * params.cB)];
+  for (let g = 0; g < 2; g += 1) {
+    const shuffled = shuffle([...groupNodes[g]], random);
+    for (let i = 0; i < seedCount[g]; i += 1) {
+      shuffled[i].infected = true;
+      shuffled[i].initial = true;
+      shuffled[i].infectedAt = 0;
+    }
+  }
+
+  const network = { params: { ...params }, seed, nodes, edges, step: 0, randomState: seed ^ 0x9e3779b9, history: [], unmatched };
+  network.random = mulberry32(network.randomState);
+  updateRisks(network);
+  network.history.push(snapshot(network));
+  return network;
+}
+
+export function updateRisks(network) {
+  const p = { A: network.params.pA, B: network.params.pB };
+  for (const node of network.nodes) {
+    let infectious = 0;
+    for (const neighbor of node.neighbors) if (neighbor.infected) infectious += 1;
+    node.infectiousNeighbors = infectious;
+    node.exposure = node.neighbors.length ? infectious / node.neighbors.length : 0;
+    node.risk = node.infected ? 0 : 1 - (1 - p[node.group]) ** infectious;
+  }
+}
+
+export function stepOutbreak(network) {
+  updateRisks(network);
+  const transmissions = [];
+  for (const node of network.nodes) {
+    if (node.infected || node.risk <= 0) continue;
+    if (network.random() < node.risk) {
+      const sources = node.neighbors.filter((neighbor) => neighbor.infected);
+      const source = sources[Math.floor(network.random() * sources.length)];
+      transmissions.push({ node, source });
+    }
+  }
+  network.step += 1;
+  for (const { node } of transmissions) {
+    node.infected = true;
+    node.infectedAt = network.step;
+  }
+  updateRisks(network);
+  network.history.push(snapshot(network));
+  return transmissions;
+}
+
+export function resetOutbreak(network) {
+  network.step = 0;
+  network.random = mulberry32(network.randomState);
+  for (const node of network.nodes) {
+    node.infected = node.initial;
+    node.infectedAt = node.initial ? 0 : null;
+  }
+  network.history = [];
+  updateRisks(network);
+  network.history.push(snapshot(network));
+}
+
+export function toggleInitialInfection(network, nodeId) {
+  if (network.step !== 0) return false;
+  const node = network.nodes[nodeId];
+  if (!node) return false;
+  node.infected = !node.infected;
+  node.initial = node.infected;
+  node.infectedAt = node.infected ? 0 : null;
+  updateRisks(network);
+  network.history[0] = snapshot(network);
+  return true;
+}
+
+export function getMetrics(network) {
+  const groups = ['A', 'B'];
+  const result = {};
+  for (const group of groups) {
+    const nodes = network.nodes.filter((node) => node.group === group);
+    const susceptible = nodes.filter((node) => !node.infected);
+    const eligible = nodes.filter((node) => !node.initial);
+    const infected = nodes.filter((node) => node.infected).length;
+    const cumulative = eligible.filter((node) => node.infected).length;
+    const sameStubs = nodes.reduce((sum, node) => sum + node.neighbors.filter((neighbor) => neighbor.group === group).length, 0);
+    const crossStubs = nodes.reduce((sum, node) => sum + node.neighbors.filter((neighbor) => neighbor.group !== group).length, 0);
+    result[group] = {
+      n: nodes.length,
+      infected,
+      prevalence: nodes.length ? infected / nodes.length : 0,
+      cumulative,
+      cumulativeRate: eligible.length ? cumulative / eligible.length : 0,
+      nextRisk: susceptible.length ? susceptible.reduce((sum, node) => sum + node.risk, 0) / susceptible.length : 0,
+      exposure: susceptible.length ? susceptible.reduce((sum, node) => sum + node.exposure, 0) / susceptible.length : 0,
+      avgDegree: nodes.length ? nodes.reduce((sum, node) => sum + node.neighbors.length, 0) / nodes.length : 0,
+      mixing: sameStubs + crossStubs ? sameStubs / (sameStubs + crossStubs) : 0,
+    };
+  }
+  const crossEdges = network.edges.filter((edge) => edge.cross).length;
+  return {
+    ...result,
+    step: network.step,
+    crossEdges,
+    withinEdges: network.edges.length - crossEdges,
+    gap: result.A.cumulativeRate - result.B.cumulativeRate,
+    eligibleA: network.nodes.filter((node) => node.group === 'A' && !node.initial).length,
+    eligibleB: network.nodes.filter((node) => node.group === 'B' && !node.initial).length,
+  };
+}
+
+export function snapshot(network) {
+  const metrics = getMetrics(network);
+  return {
+    t: network.step,
+    A: metrics.A.cumulativeRate,
+    B: metrics.B.cumulativeRate,
+    infectedA: metrics.A.prevalence,
+    infectedB: metrics.B.prevalence,
+  };
+}
+
+export function meanField(network) {
+  const { sA, sB, cA, cB, kA, kB, pA, pB } = network.params;
+  const eA = sA * cA + (1 - sA) * cB;
+  const eB = sB * cB + (1 - sB) * cA;
+  return {
+    eA, eB,
+    riskA: 1 - (1 - pA * eA) ** kA,
+    riskB: 1 - (1 - pB * eB) ** kB,
+  };
+}
+
+export function networkComplexity(params) {
+  return params.nA * params.kA + params.nB * params.kB;
+}

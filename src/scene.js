@@ -1,0 +1,380 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const COLORS = {
+  background: 0x102b30,
+  grid: 0x2a4a4e,
+  A: { susceptible: 0xb96c58, initial: 0xff8d70, acquired: 0xffb59f },
+  B: { susceptible: 0x4e8ba0, initial: 0x70d1ed, acquired: 0xb2e9f8 },
+  glow: 0xffd77d,
+};
+
+export class NetworkScene {
+  constructor(container, callbacks = {}) {
+    this.container = container;
+    this.callbacks = callbacks;
+    this.network = null;
+    this.nodeMeshes = [];
+    this.edgeLines = [];
+    this.pulses = [];
+    this.selectedId = null;
+    this.needsRender = true;
+    this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.display = { cross: true, glow: true, labels: true, autoRotate: false };
+    this.clock = new THREE.Clock();
+    this.raycaster = new THREE.Raycaster();
+    this.pointer = new THREE.Vector2();
+    this.lastHover = 0;
+    this.frames = 0;
+    this.fps = 0;
+    this.fpsStarted = performance.now();
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.domElement.tabIndex = 0;
+    this.renderer.domElement.setAttribute('role', 'application');
+    this.renderer.domElement.setAttribute('aria-label', 'Interactive 3D contact network. Drag to orbit, scroll to zoom, arrow keys to select a person, and Enter to toggle an initial infection at time zero.');
+    container.prepend(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(COLORS.background);
+    this.scene.fog = new THREE.Fog(COLORS.background, 13, 27);
+    this.camera = new THREE.PerspectiveCamera(46, 1, 0.1, 100);
+    this.camera.position.set(0, 2.4, 12.8);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.target.set(0, 0, 0);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.075;
+    this.controls.minDistance = 7;
+    this.controls.maxDistance = 22;
+    this.controls.maxPolarAngle = Math.PI * 0.82;
+    this.controls.autoRotateSpeed = 0.55;
+    this.controls.addEventListener('change', () => { this.needsRender = true; });
+
+    this.scene.add(new THREE.HemisphereLight(0xd8f4f2, 0x17373b, 2.1));
+    const key = new THREE.DirectionalLight(0xffe9d2, 2.4);
+    key.position.set(-4, 8, 7);
+    this.scene.add(key);
+    const rim = new THREE.DirectionalLight(0x8ed9e8, 1.2);
+    rim.position.set(6, 1, -6);
+    this.scene.add(rim);
+
+    const grid = new THREE.GridHelper(20, 20, COLORS.grid, COLORS.grid);
+    grid.position.y = -2.65;
+    grid.material.transparent = true;
+    grid.material.opacity = 0.22;
+    this.scene.add(grid);
+
+    for (const x of [-3.15, 3.15]) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(1.75, 1.77, 80),
+        new THREE.MeshBasicMaterial({ color: x < 0 ? COLORS.A.initial : COLORS.B.initial, transparent: true, opacity: 0.28, side: THREE.DoubleSide }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(x, -2.62, 0);
+      this.scene.add(ring);
+    }
+
+    this.dynamic = new THREE.Group();
+    this.scene.add(this.dynamic);
+    this.selection = new THREE.Mesh(
+      new THREE.SphereGeometry(0.14, 12, 8),
+      new THREE.MeshBasicMaterial({ color: 0xf4f8f5, wireframe: true, transparent: true, opacity: 0.9 }),
+    );
+    this.selection.visible = false;
+    this.scene.add(this.selection);
+
+    this.labels = ['A', 'B'].map((group) => {
+      const label = document.createElement('div');
+      label.className = `scene-label scene-label-${group.toLowerCase()}`;
+      label.setAttribute('aria-hidden', 'true');
+      container.append(label);
+      return label;
+    });
+
+    this.bindPointerEvents();
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(container);
+    this.resize();
+    this.renderer.setAnimationLoop(() => this.animate());
+  }
+
+  bindPointerEvents() {
+    const canvas = this.renderer.domElement;
+    let down = null;
+    canvas.addEventListener('pointerdown', (event) => { down = { x: event.clientX, y: event.clientY }; });
+    canvas.addEventListener('pointerup', (event) => {
+      if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 5) return;
+      const node = this.pick(event);
+      if (node) this.callbacks.onSelect?.(node);
+      down = null;
+    });
+    canvas.addEventListener('pointermove', (event) => {
+      if (event.buttons || performance.now() - this.lastHover < 55) return;
+      this.lastHover = performance.now();
+      const node = this.pick(event);
+      canvas.style.cursor = node ? 'pointer' : 'grab';
+      this.callbacks.onHover?.(node, { x: event.clientX, y: event.clientY });
+    });
+    canvas.addEventListener('pointerleave', () => this.callbacks.onHover?.(null));
+    canvas.addEventListener('keydown', (event) => {
+      if (['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Enter', ' '].includes(event.key)) event.preventDefault();
+      if (['ArrowRight', 'ArrowDown'].includes(event.key)) this.callbacks.onCycle?.(1);
+      if (['ArrowLeft', 'ArrowUp'].includes(event.key)) this.callbacks.onCycle?.(-1);
+      if (event.key === 'Enter' || event.key === ' ') this.callbacks.onToggle?.();
+    });
+  }
+
+  pick(event) {
+    if (!this.network) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hits = this.raycaster.intersectObjects(this.nodeMeshes, false);
+    if (!hits.length) return null;
+    const hit = hits[0];
+    const group = hit.object.userData.group;
+    const localId = hit.instanceId;
+    return this.network.nodes.find((node) => node.group === group && node.localId === localId) || null;
+  }
+
+  clearDynamic() {
+    for (const child of [...this.dynamic.children]) {
+      this.dynamic.remove(child);
+      child.geometry?.dispose();
+      if (Array.isArray(child.material)) child.material.forEach((material) => material.dispose());
+      else child.material?.dispose();
+    }
+    this.nodeMeshes = [];
+    this.edgeLines = [];
+  }
+
+  setNetwork(network) {
+    this.network = network;
+    this.selectedId = null;
+    this.selection.visible = false;
+    this.pulses = [];
+    this.clearDynamic();
+    const localCounts = { A: 0, B: 0 };
+    network.nodes.forEach((node) => {
+      node.localId = localCounts[node.group]++;
+    });
+
+    for (const group of ['A', 'B']) {
+      const nodes = network.nodes.filter((node) => node.group === group);
+      const geometry = group === 'A' ? new THREE.IcosahedronGeometry(0.078, 1) : new THREE.BoxGeometry(0.125, 0.125, 0.125);
+      const material = new THREE.MeshStandardMaterial({ roughness: 0.48, metalness: 0.04 });
+      const mesh = new THREE.InstancedMesh(geometry, material, nodes.length);
+      mesh.userData.group = group;
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.dynamic.add(mesh);
+      this.nodeMeshes.push(mesh);
+    }
+
+    const haloGeometry = new THREE.IcosahedronGeometry(0.11, 0);
+    const haloMaterial = new THREE.MeshBasicMaterial({ color: COLORS.glow, transparent: true, opacity: 0.16, depthWrite: false, blending: THREE.AdditiveBlending });
+    this.halos = new THREE.InstancedMesh(haloGeometry, haloMaterial, network.nodes.length);
+    this.halos.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.dynamic.add(this.halos);
+
+    this.pulseMesh = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(0.045, 0),
+      new THREE.MeshBasicMaterial({ color: COLORS.glow }),
+      100,
+    );
+    this.pulseMesh.count = 0;
+    this.pulseMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.dynamic.add(this.pulseMesh);
+
+    this.buildEdges();
+    this.updateNodes();
+    this.updateLabels();
+    this.applyDisplay();
+    this.needsRender = true;
+  }
+
+  buildEdges() {
+    const groups = { within: [], cross: [] };
+    for (const edge of this.network.edges) groups[edge.cross ? 'cross' : 'within'].push(edge);
+    for (const type of ['within', 'cross']) {
+      const all = groups[type];
+      const cap = type === 'cross' ? 850 : 1500;
+      const stride = Math.max(1, Math.ceil(all.length / cap));
+      const positions = [];
+      for (let i = 0; i < all.length; i += stride) {
+        const { a, b } = all[i];
+        positions.push(a.position.x, a.position.y, a.position.z, b.position.x, b.position.y, b.position.z);
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      const material = type === 'cross'
+        ? new THREE.LineDashedMaterial({ color: 0xe6c979, transparent: true, opacity: 0.42, dashSize: 0.11, gapSize: 0.075 })
+        : new THREE.LineBasicMaterial({ color: 0x9bb4b5, transparent: true, opacity: 0.16 });
+      const lines = new THREE.LineSegments(geometry, material);
+      if (type === 'cross') lines.computeLineDistances();
+      lines.userData.type = type;
+      this.dynamic.add(lines);
+      this.edgeLines.push(lines);
+    }
+  }
+
+  updateNodes() {
+    if (!this.network) return;
+    const matrix = new THREE.Matrix4();
+    const color = new THREE.Color();
+    const scaleVector = new THREE.Vector3();
+    const quaternion = new THREE.Quaternion();
+    for (const mesh of this.nodeMeshes) {
+      const group = mesh.userData.group;
+      const nodes = this.network.nodes.filter((node) => node.group === group);
+      nodes.forEach((node, index) => {
+        const status = !node.infected ? 'susceptible' : node.initial ? 'initial' : 'acquired';
+        const selected = node.id === this.selectedId;
+        const scale = selected ? 1.75 : node.infected ? 1.22 : 1;
+        scaleVector.setScalar(scale);
+        matrix.compose(node.position, quaternion, scaleVector);
+        mesh.setMatrixAt(index, matrix);
+        mesh.setColorAt(index, color.setHex(COLORS[group][status]));
+      });
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+    }
+
+    this.network.nodes.forEach((node, index) => {
+      const scale = node.infected && this.display.glow ? (node.infectedAt === this.network.step && this.network.step > 0 ? 1.75 : 1.35) : 0;
+      matrix.compose(node.position, quaternion, scaleVector.setScalar(scale));
+      this.halos.setMatrixAt(index, matrix);
+    });
+    this.halos.instanceMatrix.needsUpdate = true;
+
+    const selected = this.network.nodes[this.selectedId];
+    this.selection.visible = Boolean(selected);
+    if (selected) this.selection.position.copy(selected.position);
+    this.needsRender = true;
+  }
+
+  setSelected(node) {
+    this.selectedId = node?.id ?? null;
+    this.updateNodes();
+  }
+
+  updateLabels() {
+    if (!this.network) return;
+    this.labels[0].textContent = `GROUP A · ${this.network.params.nA} people`;
+    this.labels[1].textContent = `GROUP B · ${this.network.params.nB} people`;
+  }
+
+  applyDisplay() {
+    for (const line of this.edgeLines) if (line.userData.type === 'cross') line.visible = this.display.cross;
+    if (this.halos) this.halos.visible = this.display.glow;
+    this.controls.autoRotate = this.display.autoRotate && !this.reducedMotion;
+    this.labels.forEach((label) => { label.hidden = !this.display.labels; });
+    this.needsRender = true;
+  }
+
+  setDisplay(key, value) {
+    this.display[key] = value;
+    if (key === 'glow') this.updateNodes();
+    this.applyDisplay();
+  }
+
+  animateTransmission(transmissions) {
+    if (this.reducedMotion) return;
+    this.pulses = transmissions.slice(0, 100).map(({ node, source }) => ({
+      from: new THREE.Vector3().copy(source.position), to: new THREE.Vector3().copy(node.position), progress: 0,
+    }));
+    this.pulseMesh.count = this.pulses.length;
+    this.needsRender = true;
+  }
+
+  resetView() {
+    const distance = 12.8 * Math.max(1, 1.15 / this.camera.aspect);
+    const height = 2.4 * (distance / 12.8);
+    this.camera.position.set(0, height, distance);
+    this.controls.target.set(0, 0, 0);
+    this.controls.update();
+    this.needsRender = true;
+  }
+
+  resize() {
+    const width = Math.max(1, this.container.clientWidth);
+    const height = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height, false);
+    this.resetView();
+    this.needsRender = true;
+  }
+
+  positionLabels() {
+    if (!this.network || !this.display.labels) return;
+    const points = [new THREE.Vector3(-3.15, 2.85, 0), new THREE.Vector3(3.15, 2.85, 0)];
+    points.forEach((point, index) => {
+      point.project(this.camera);
+      const x = (point.x * 0.5 + 0.5) * this.container.clientWidth;
+      const y = (-point.y * 0.5 + 0.5) * this.container.clientHeight;
+      this.labels[index].style.transform = `translate(-50%, -50%) translate(${x}px, ${y}px)`;
+      this.labels[index].style.opacity = point.z > 1 ? '0' : '1';
+    });
+  }
+
+  animate() {
+    const delta = Math.min(this.clock.getDelta(), 0.05);
+    const changed = this.controls.update();
+    let active = this.needsRender || changed || this.controls.autoRotate;
+    if (this.pulses.length) {
+      const matrix = new THREE.Matrix4();
+      const position = new THREE.Vector3();
+      const scale = new THREE.Vector3(1, 1, 1);
+      const quaternion = new THREE.Quaternion();
+      this.pulses.forEach((pulse, index) => {
+        pulse.progress += delta * 1.9;
+        position.lerpVectors(pulse.from, pulse.to, Math.min(1, pulse.progress));
+        matrix.compose(position, quaternion, scale);
+        this.pulseMesh.setMatrixAt(index, matrix);
+      });
+      this.pulseMesh.instanceMatrix.needsUpdate = true;
+      this.pulses = this.pulses.filter((pulse) => pulse.progress < 1);
+      this.pulseMesh.count = this.pulses.length;
+      active = true;
+    }
+    if (active) {
+      this.renderer.render(this.scene, this.camera);
+      this.positionLabels();
+      this.needsRender = false;
+      this.frames += 1;
+    }
+    const now = performance.now();
+    if (now - this.fpsStarted >= 1000) {
+      this.fps = Math.round((this.frames * 1000) / (now - this.fpsStarted));
+      this.frames = 0;
+      this.fpsStarted = now;
+      this.callbacks.onStats?.(this.getStats());
+    }
+  }
+
+  getStats() {
+    return {
+      fps: this.fps,
+      calls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      nodes: this.network?.nodes.length || 0,
+      visualEdges: this.edgeLines.reduce((sum, line) => sum + line.geometry.attributes.position.count / 2, 0),
+    };
+  }
+
+  dispose() {
+    this.renderer.setAnimationLoop(null);
+    this.resizeObserver.disconnect();
+    this.controls.dispose();
+    this.clearDynamic();
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+    this.labels.forEach((label) => label.remove());
+  }
+}

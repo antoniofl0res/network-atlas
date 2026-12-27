@@ -1,0 +1,143 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  PRESETS, buildNetwork, stepOutbreak, resetOutbreak, getMetrics,
+  toggleInitialInfection, balanceMixing, meanField, log10ToProbability,
+  probabilityToLog10, formatProbability, mulberry32,
+} from '../src/model.js';
+
+function edgeKey(edge) {
+  return edge.a.id < edge.b.id ? `${edge.a.id}:${edge.b.id}` : `${edge.b.id}:${edge.a.id}`;
+}
+
+for (const [name, params] of Object.entries(PRESETS)) {
+  test(`${name}: network is simple, reciprocal, and near target degree`, () => {
+    const network = buildNetwork(params, 271828);
+    const requestedCrossA = params.nA * params.kA * (1 - params.sA);
+    const requestedCrossB = params.nB * params.kB * (1 - params.sB);
+    assert.ok(Math.abs(requestedCrossA - requestedCrossB) < 1e-9, 'requested cross-group volume balance');
+    const keys = new Set();
+    for (const edge of network.edges) {
+      assert.notEqual(edge.a, edge.b, 'self-link');
+      assert.equal(edge.cross, edge.a.group !== edge.b.group, 'cross-group flag');
+      assert.equal(keys.has(edgeKey(edge)), false, 'duplicate link');
+      keys.add(edgeKey(edge));
+    }
+    for (const group of ['A', 'B']) {
+      const nodes = network.nodes.filter((node) => node.group === group);
+      const average = nodes.reduce((sum, node) => sum + node.neighbors.length, 0) / nodes.length;
+      assert.ok(Math.abs(average - params[`k${group}`]) < 0.15, `${group} degree ${average}`);
+    }
+    const crossA = network.nodes.filter((node) => node.group === 'A').reduce((sum, node) => sum + node.neighbors.filter((neighbor) => neighbor.group === 'B').length, 0);
+    const crossB = network.nodes.filter((node) => node.group === 'B').reduce((sum, node) => sum + node.neighbors.filter((neighbor) => neighbor.group === 'A').length, 0);
+    assert.equal(crossA, crossB, 'cross-group edge reciprocity');
+  });
+}
+
+test('same seed reproduces the network and initial infections', () => {
+  const first = buildNetwork(PRESETS.mixing, 12345);
+  const second = buildNetwork(PRESETS.mixing, 12345);
+  assert.deepEqual(first.edges.map(edgeKey), second.edges.map(edgeKey));
+  assert.deepEqual(first.nodes.map((node) => node.initial), second.nodes.map((node) => node.initial));
+  assert.deepEqual(first.nodes.map((node) => node.position), second.nodes.map((node) => node.position));
+});
+
+test('new cases become infectious only in the following synchronous step', () => {
+  const network = buildNetwork(PRESETS.mixing, 271828);
+  const transmissions = stepOutbreak(network);
+  for (const { node } of transmissions) assert.equal(node.infectedAt, 1);
+  for (const node of network.nodes) assert.ok(node.infectedAt === null || node.infectedAt <= network.step);
+});
+
+test('reset restores the exact initial state and random sequence', () => {
+  const network = buildNetwork(PRESETS.mixing, 9981);
+  const initial = network.nodes.map((node) => node.infected);
+  const initialRandomState = network.random.getState();
+  for (let i = 0; i < 5; i += 1) stepOutbreak(network);
+  const firstRun = network.nodes.map((node) => node.infectedAt);
+  assert.notEqual(network.random.getState(), initialRandomState);
+  resetOutbreak(network);
+  assert.deepEqual(network.nodes.map((node) => node.infected), initial);
+  assert.equal(network.step, 0);
+  assert.equal(network.history.length, 1);
+  assert.equal(network.random.getState(), initialRandomState);
+  for (let i = 0; i < 5; i += 1) stepOutbreak(network);
+  assert.deepEqual(network.nodes.map((node) => node.infectedAt), firstRun);
+});
+
+test('PRNG state advances and can resume the exact random sequence', () => {
+  const random = mulberry32(12345);
+  const initialState = random.getState();
+  random();
+  assert.notEqual(random.getState(), initialState);
+  const exportedState = random.getState();
+  const expected = [random(), random(), random()];
+  const resumed = mulberry32(exportedState);
+  assert.deepEqual([resumed(), resumed(), resumed()], expected);
+});
+
+test('initial infections can only be edited at step zero', () => {
+  const network = buildNetwork(PRESETS.equal, 42);
+  const before = network.nodes[0].infected;
+  assert.equal(toggleInitialInfection(network, 0), true);
+  assert.equal(network.nodes[0].infected, !before);
+  stepOutbreak(network);
+  assert.equal(toggleInitialInfection(network, 0), false);
+});
+
+test('mixing balance preserves reciprocal requested cross volume', () => {
+  const balanced = balanceMixing({ ...PRESETS.mixing, sA: 0.97 }, 'A');
+  const left = balanced.nA * balanced.kA * (1 - balanced.sA);
+  const right = balanced.nB * balanced.kB * (1 - balanced.sB);
+  assert.ok(Math.abs(left - right) < 1e-9);
+});
+
+test('mean-field equation matches independent binomial contacts', () => {
+  const network = buildNetwork(PRESETS.equal, 42);
+  const result = meanField(network);
+  const p = network.params;
+  assert.equal(result.eA, result.eB);
+  assert.equal(result.riskA, result.riskB);
+  assert.ok(Math.abs(result.riskA - (1 - (1 - p.pA * p.cA) ** p.kA)) < 1e-12);
+});
+
+test('log10 controls cover 0.01% to 100% with readable labels', () => {
+  assert.equal(log10ToProbability(-2), 0.0001);
+  assert.equal(log10ToProbability(0), 0.01);
+  assert.equal(log10ToProbability(2), 1);
+  assert.ok(Math.abs(probabilityToLog10(0.12) - Math.log10(12)) < 1e-12);
+  assert.equal(formatProbability(0.0001), '0.010%');
+  assert.equal(formatProbability(0.01), '1.00%');
+  assert.equal(formatProbability(0.12), '12.0%');
+  assert.equal(formatProbability(1), '100%');
+});
+
+test('maximum-size network supports 2,000 people and 16 contacts each', () => {
+  const params = { ...PRESETS.equal, nA: 1000, nB: 1000, kA: 16, kB: 16 };
+  const network = buildNetwork(params, 777);
+  assert.equal(network.nodes.length, 2000);
+  const metrics = getMetrics(network);
+  assert.ok(Math.abs(metrics.A.avgDegree - 16) < 0.15);
+  assert.ok(Math.abs(metrics.B.avgDegree - 16) < 0.15);
+  assert.ok(network.edges.length > 15000);
+  stepOutbreak(network);
+  assert.equal(network.step, 1);
+});
+
+test('small dense networks retain near-target degree', () => {
+  const network = buildNetwork({ ...PRESETS.equal, nA: 50, nB: 50, kA: 16, kB: 16, sA: 1, sB: 1 }, 88);
+  const metrics = getMetrics(network);
+  assert.ok(metrics.A.avgDegree > 14);
+  assert.ok(metrics.B.avgDegree > 14);
+});
+
+test('cumulative metrics exclude initial infections', () => {
+  const network = buildNetwork(PRESETS.mixing, 271828);
+  const initial = getMetrics(network);
+  assert.equal(initial.A.cumulativeRate, 0);
+  assert.equal(initial.B.cumulativeRate, 0);
+  stepOutbreak(network);
+  const after = getMetrics(network);
+  assert.ok(after.A.cumulativeRate >= 0 && after.A.cumulativeRate <= 1);
+  assert.ok(after.B.cumulativeRate >= 0 && after.B.cumulativeRate <= 1);
+});
