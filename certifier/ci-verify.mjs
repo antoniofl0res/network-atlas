@@ -232,7 +232,7 @@ try {
     }
   }
 
-  const { label: expLabel, ...expParams } = PRESETS.mixing;
+  const { label: expLabel, ...expParams } = PRESETS.measlesPocket;
   const baseExp = buildExperimentPayload(expLabel, expParams, seed, 20, 20);
   const expPath = path.join(TMP_DIR, 'preset-experiment.json');
   fs.writeFileSync(expPath, JSON.stringify(baseExp));
@@ -253,9 +253,9 @@ try {
 
   // v2 Protected Slots (In/Out × random/highest-degree/bridge) + SIR Recovery (r > 0)
   const v2Cases = [
-    ['v2_in_random', { ...PRESETS.mixing, protectionBudget: 120, protectionRule: 'random', protectionDirection: 'in', recoveryRate: 0 }],
-    ['v2_in_deg_sir', { ...PRESETS.mixing, protectionBudget: 120, protectionRule: 'highest-degree', protectionDirection: 'in', recoveryRate: 0.15 }],
-    ['v2_out_bridge_sir', { ...PRESETS.unequal, protectionBudget: 100, protectionRule: 'bridge', protectionDirection: 'out', recoveryRate: 0.20 }],
+    ['v2_in_random', { ...PRESETS.caregiverBridge, protectionBudget: 120, protectionRule: 'random', protectionDirection: 'in', recoveryRate: 0 }],
+    ['v2_in_deg_sir', { ...PRESETS.caregiverBridge, protectionBudget: 120, protectionRule: 'highest-degree', protectionDirection: 'in', recoveryRate: 0.15 }],
+    ['v2_out_bridge_sir', { ...PRESETS.measlesPocket, protectionBudget: 100, protectionRule: 'bridge', protectionDirection: 'out', recoveryRate: 0.20 }],
     ['v2_clamped_budget', { ...PRESETS.equal, nA: 20, nB: 20, protectionBudget: 500, protectionRule: 'bridge', protectionDirection: 'in', recoveryRate: 0.10 }],
   ];
   let sirScenario = null;
