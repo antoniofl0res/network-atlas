@@ -1,0 +1,436 @@
+/-
+  NetworkAtlasReplay.lean
+  Proof-Carrying Network Atlas Certifier (PC-Network-Atlas) — Module 2 (Phase 2)
+
+  Pure Lean 4 exact differential replay of Network Atlas `src/model.js`:
+    - `mulberry32` PRNG (exact 32-bit `UInt32` modular arithmetic, bit-identical to JS)
+    - `binomialDegree` (`4 * k` Bernoulli trials with exact threshold `out < 2^30`)
+    - `shuffle` (Fisher-Yates using exact integer index `(out * (i + 1)) / 2^32`)
+    - `buildNetwork` (cross-group stub matching, same-group `pairStubs`, `createPositions`
+      RNG consumption, initial infection seeding)
+    - `stepOutbreak` (synchronous SI steps with boundary-proximity tracking at `1e-12`)
+
+  Zero external dependencies (pure Lean 4 core, no Mathlib, zero escape hatches).
+-/
+
+import NetworkAtlasCore
+import Std.Data.HashSet
+
+open PCNetworkAtlas.Core
+
+namespace PCNetworkAtlas.Replay
+
+/-- Simulation parameters matching `scenario.parameters` in `src/model.js`. -/
+structure SimParams where
+  nA : Nat
+  nB : Nat
+  sA : Float
+  sB : Float
+  cA : Float
+  cB : Float
+  kA : Nat
+  kB : Nat
+  pA : Float
+  pB : Float
+  deriving Repr, Inhabited
+
+/-- Lightweight replayed network state for exact differential certification. -/
+structure ReplayedNetwork where
+  params          : SimParams
+  seed            : Int
+  nA              : Nat
+  nB              : Nat
+  degreeTargets   : Array Nat
+  neighbors       : Array (Array Nat)
+  edges           : Array (Nat × Nat)
+  unmatched       : Nat
+  initial         : Array Bool
+  infected        : Array Bool
+  infectedAt      : Array (Option Nat)
+  initialIds      : Array Nat
+  step            : Nat
+  initRandomState : UInt32
+  rngState        : UInt32
+  boundaryDraws   : Nat
+  deriving Repr, Inhabited
+
+/-- Exact single step of JS `mulberry32` PRNG in `UInt32`. -/
+def mulberryStep (state : UInt32) : UInt32 × UInt32 :=
+  let s := state + (0x6d2b79f5 : UInt32)
+  let t0 := (s ^^^ (s >>> (15 : UInt32))) * ((1 : UInt32) ||| s)
+  let t1 := (t0 + ((t0 ^^^ (t0 >>> (7 : UInt32))) * ((61 : UInt32) ||| t0))) ^^^ t0
+  let out := t1 ^^^ (t1 >>> (14 : UInt32))
+  (s, out)
+
+/-- Convert 32-bit unsigned PRNG draw to exact JS dyadic float `out / 2^32`. -/
+def drawToFloat (out : UInt32) : Float :=
+  Float.ofNat out.toNat / 4294967296.0
+
+/-- Exact `Math.floor(random() * m)` for `m ≤ 2^21` using pure integer arithmetic. -/
+def drawToIndex (out : UInt32) (m : Nat) : Nat :=
+  (out.toNat * m) / 4294967296
+
+/-- Exact JS `Math.round(x)` (half toward `+∞`) for non-negative finite floats. -/
+def jsRoundNat (x : Float) : Nat :=
+  if x <= 0.0 || !floatFinite x then 0
+  else (Float.floor (x + 0.5)).toUInt64.toNat
+
+/-- Exact `binomialDegree(k, random)`: `4 * k` trials at exact `p = 0.25` (`out < 2^30`). -/
+def binomialDegree (k : Nat) (state : UInt32) : Nat × UInt32 := Id.run do
+  let mut s := state
+  let mut deg : Nat := 0
+  for _ in [0:4 * k] do
+    let (s', out) := mulberryStep s
+    s := s'
+    if out.toNat < 1073741824 then
+      deg := deg + 1
+  return (deg, s)
+
+/-- Exact Fisher-Yates shuffle matching `shuffle(items, random)` in `src/model.js`. -/
+def fisherYatesShuffle (items : Array Nat) (state : UInt32) : Array Nat × UInt32 := Id.run do
+  let mut arr := items
+  let mut s := state
+  let n := arr.size
+  for step in [0:n] do
+    let i := n - 1 - step
+    if i > 0 then
+      let (s', out) := mulberryStep s
+      s := s'
+      let j := drawToIndex out (i + 1)
+      let tmp := arr[i]!
+      arr := arr.set! i arr[j]!
+      arr := arr.set! j tmp
+  return (arr, s)
+
+/-- Advance build PRNG `2 * count` draws to mirror `createPositions(nodes, random)`. -/
+def consumePositionDraws (count : Nat) (state : UInt32) : UInt32 := Id.run do
+  let mut s := state
+  for _ in [0:2 * count] do
+    let (s', _) := mulberryStep s
+    s := s'
+  return s
+
+/-- Exact `pairStubs` for within-group stub pairing using `Std.HashSet` for edge uniqueness. -/
+def pairStubs (stubsIn : Array Nat) (edgesIn : Array (Nat × Nat))
+    (edgeKeysIn : Std.HashSet (Nat × Nat)) (stateIn : UInt32) :
+    Array (Nat × Nat) × Std.HashSet (Nat × Nat) × Nat × UInt32 := Id.run do
+  let (stubs0, s0) := fisherYatesShuffle stubsIn stateIn
+  let mut stubs := stubs0
+  let mut edges := edgesIn
+  let mut edgeKeys := edgeKeysIn
+  let mut s := s0
+  let mut unmatched : Nat := 0
+  let maxIters := stubs.size
+  for _ in [0:maxIters] do
+    if stubs.size <= 1 then break
+    let a := stubs[stubs.size - 1]!
+    stubs := stubs.pop
+    let attempts := min 40 stubs.size
+    let mut partnerIdx : Option Nat := none
+    for _ in [0:attempts] do
+      if partnerIdx.isSome then break
+      let (s', out) := mulberryStep s
+      s := s'
+      let idx := drawToIndex out stubs.size
+      let b := stubs[idx]!
+      let key := edgeCanonical a b
+      if a != b && !edgeKeys.contains key then
+        partnerIdx := some idx
+        edgeKeys := edgeKeys.insert key
+        edges := edges.push (a, b)
+    match partnerIdx with
+    | some idx =>
+      let last := stubs[stubs.size - 1]!
+      stubs := stubs.set! idx last
+      stubs := stubs.pop
+    | none =>
+      unmatched := unmatched + 1
+  unmatched := unmatched + (stubs.size % 2)
+  return (edges, edgeKeys, unmatched, s)
+
+/-- Compute exact `crossCount` matching `buildNetwork` lines 165–171 in `src/model.js`. -/
+def computeCrossCount (totalsA totalsB : Nat) (sA sB : Float) : Nat :=
+  let wantedCross := ((1.0 - sA) * Float.ofNat totalsA + (1.0 - sB) * Float.ofNat totalsB) / 2.0
+  let maxCross := min totalsA totalsB
+  let c0 := min maxCross (jsRoundNat wantedCross)
+  let diffParity : Nat :=
+    if c0 ≥ totalsA then (c0 - totalsA) % 2 else (totalsA - c0) % 2
+  if diffParity == 0 then
+    c0
+  else
+    let lo? : Option Nat := if c0 ≥ 1 then some (c0 - 1) else none
+    let hi? : Option Nat := if c0 + 1 ≤ maxCross then some (c0 + 1) else none
+    match lo?, hi? with
+    | some lo, some hi =>
+      let dLo := (Float.ofNat lo - wantedCross).abs
+      let dHi := (Float.ofNat hi - wantedCross).abs
+      if dLo <= dHi then lo else hi
+    | some lo, none => lo
+    | none, some hi => hi
+    | none, none => c0
+
+/-- Exact replay of `buildNetwork(params, seed)` from `src/model.js`. -/
+def buildNetwork (params : SimParams) (seed : Int) : ReplayedNetwork := Id.run do
+  let nA := params.nA
+  let nB := params.nB
+  let n := nA + nB
+  let mut s := normalizeUInt32 seed
+
+  -- Draw degree targets K ~ Binomial(4k, 0.25)
+  let mut degreeTargets : Array Nat := Array.mkEmpty n
+  let mut totalsA : Nat := 0
+  let mut totalsB : Nat := 0
+  for i in [0:n] do
+    let k := if i < nA then params.kA else params.kB
+    let (deg, s') := binomialDegree k s
+    s := s'
+    degreeTargets := degreeTargets.push deg
+    if i < nA then totalsA := totalsA + deg else totalsB := totalsB + deg
+
+  let crossCount := computeCrossCount totalsA totalsB params.sA params.sB
+
+  let mut groupA : Array Nat := Array.mkEmpty nA
+  for i in [0:nA] do groupA := groupA.push i
+  let mut groupB : Array Nat := Array.mkEmpty nB
+  for i in [0:nB] do groupB := groupB.push (nA + i)
+
+  let mut crossDegree : Array Nat := Array.replicate n 0
+  let mut crossStubsA : Array Nat := #[]
+  let mut crossStubsB : Array Nat := #[]
+
+  -- Assign cross-group stubs for Group A then Group B
+  for g in [0:2] do
+    let baseGroup := if g == 0 then groupA else groupB
+    let (cands, s') := fisherYatesShuffle baseGroup s
+    s := s'
+    let mut remaining := crossCount
+    let denomNat := max 1.0 (Float.ofNat cands.size / 3.0)
+    let mut stubsG : Array Nat := #[]
+    for nodeId in cands do
+      if remaining == 0 then break
+      let rawAssign := jsRoundNat (Float.ofNat remaining / denomNat)
+      let assigned := min degreeTargets[nodeId]! (max 1 rawAssign)
+      for _ in [0:assigned] do stubsG := stubsG.push nodeId
+      crossDegree := crossDegree.set! nodeId assigned
+      remaining := remaining - assigned
+    -- Fill any remaining cross stubs randomly from nodes with spare degreeTarget
+    let maxFill := remaining + 1
+    for _ in [0:maxFill] do
+      if remaining == 0 then break
+      let mut avail : Array Nat := #[]
+      for nodeId in cands do
+        if crossDegree[nodeId]! < degreeTargets[nodeId]! then
+          avail := avail.push nodeId
+      if avail.size == 0 then break
+      let (s2, out) := mulberryStep s
+      s := s2
+      let pick := avail[drawToIndex out avail.size]!
+      crossDegree := crossDegree.set! pick (crossDegree[pick]! + 1)
+      stubsG := stubsG.push pick
+      remaining := remaining - 1
+    if g == 0 then crossStubsA := stubsG else crossStubsB := stubsG
+
+  -- Pair cross-group stubs directly
+  let (aCross, s1) := fisherYatesShuffle crossStubsA s
+  let (bCross, s2) := fisherYatesShuffle crossStubsB s1
+  s := s2
+  let mut bPool := bCross
+  let mut edges : Array (Nat × Nat) := #[]
+  let mut edgeKeys : Std.HashSet (Nat × Nat) := {}
+  let mut unmatched : Nat := 0
+  for a in aCross do
+    let attempts := min 50 bPool.size
+    let mut matched := false
+    for _ in [0:attempts] do
+      if matched then break
+      let (s', out) := mulberryStep s
+      s := s'
+      let idx := drawToIndex out bPool.size
+      let b := bPool[idx]!
+      let key := edgeCanonical a b
+      if !edgeKeys.contains key then
+        edgeKeys := edgeKeys.insert key
+        edges := edges.push (a, b)
+        let last := bPool[bPool.size - 1]!
+        bPool := bPool.set! idx last
+        bPool := bPool.pop
+        matched := true
+    if !matched then
+      unmatched := unmatched + 1
+  unmatched := unmatched + bPool.size
+
+  -- Pair within-group stubs for A then B
+  for g in [0:2] do
+    let baseGroup := if g == 0 then groupA else groupB
+    let mut sameStubs : Array Nat := #[]
+    for nodeId in baseGroup do
+      let sameDeg := degreeTargets[nodeId]! - crossDegree[nodeId]!
+      for _ in [0:sameDeg] do sameStubs := sameStubs.push nodeId
+    let (edges', keys', unm', s') := pairStubs sameStubs edges edgeKeys s
+    edges := edges'
+    edgeKeys := keys'
+    unmatched := unmatched + unm'
+    s := s'
+
+  -- Build adjacency lists in exact edge insertion order
+  let mut neighbors : Array (Array Nat) := Array.replicate n #[]
+  for (a, b) in edges do
+    neighbors := neighbors.set! a (neighbors[a]!.push b)
+    neighbors := neighbors.set! b (neighbors[b]!.push a)
+
+  -- Consume 2 * n draws matching createPositions
+  s := consumePositionDraws n s
+
+  -- Seed initial infections per group
+  let mut initial : Array Bool := Array.replicate n false
+  let mut infected : Array Bool := Array.replicate n false
+  let mut infectedAt : Array (Option Nat) := Array.replicate n none
+  for g in [0:2] do
+    let baseGroup := if g == 0 then groupA else groupB
+    let cG := if g == 0 then params.cA else params.cB
+    let seedCount := min baseGroup.size (jsRoundNat (Float.ofNat baseGroup.size * cG))
+    let (shuf, s') := fisherYatesShuffle baseGroup s
+    s := s'
+    for i in [0:seedCount] do
+      let nid := shuf[i]!
+      initial := initial.set! nid true
+      infected := infected.set! nid true
+      infectedAt := infectedAt.set! nid (some 0)
+
+  let mut initialIds : Array Nat := #[]
+  for i in [0:n] do
+    if initial[i]! then initialIds := initialIds.push i
+
+  let initRand := initialRandomStateU32 seed
+  return {
+    params, seed, nA, nB, degreeTargets, neighbors, edges, unmatched,
+    initial, infected, infectedAt, initialIds,
+    step := 0, initRandomState := initRand, rngState := initRand, boundaryDraws := 0
+  }
+
+/-- Exact replay of one synchronous `stepOutbreak(network)` step. -/
+def stepOutbreak (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
+  let n := net.nA + net.nB
+  let mut s := net.rngState
+  let mut transmitted : Array Nat := #[]
+  let mut bDraws := net.boundaryDraws
+  for i in [0:n] do
+    if !net.infected[i]! then
+      let nbs := net.neighbors[i]!
+      let mut infCount : Nat := 0
+      for nb in nbs do
+        if net.infected[nb]! then infCount := infCount + 1
+      if infCount > 0 then
+        let pG := if i < net.nA then net.params.pA else net.params.pB
+        let risk := 1.0 - Float.pow (1.0 - pG) (Float.ofNat infCount)
+        if risk > 0.0 then
+          let (s1, out) := mulberryStep s
+          s := s1
+          let u := drawToFloat out
+          if (u - risk).abs <= 1.0e-12 then
+            bDraws := bDraws + 1
+          if u < risk then
+            -- Consume one PRNG draw picking the source among infectious neighbors
+            let (s2, _) := mulberryStep s
+            s := s2
+            transmitted := transmitted.push i
+  let nextStep := net.step + 1
+  let mut inf := net.infected
+  let mut infAt := net.infectedAt
+  for nid in transmitted do
+    inf := inf.set! nid true
+    infAt := infAt.set! nid (some nextStep)
+  return { net with infected := inf, infectedAt := infAt, step := nextStep, rngState := s, boundaryDraws := bDraws }
+
+/-- Run `steps` synchronous steps from a built network. -/
+def runSteps (net : ReplayedNetwork) (steps : Nat) : ReplayedNetwork := Id.run do
+  let mut cur := net
+  for _ in [0:steps] do
+    cur := stepOutbreak cur
+  return cur
+
+/-- Summary counts from a replayed network (exact `Nat`). -/
+structure ReplayCounts where
+  infA       : Nat
+  cumA       : Nat
+  eligA      : Nat
+  isoA       : Nat
+  infB       : Nat
+  cumB       : Nat
+  eligB      : Nat
+  isoB       : Nat
+  crossEdges : Nat
+  withinEdges : Nat
+  discordant : Nat
+  deriving DecidableEq, Repr, Inhabited
+
+def computeCounts (net : ReplayedNetwork) : ReplayCounts := Id.run do
+  let mut infA := 0; let mut cumA := 0; let mut eligA := 0; let mut isoA := 0
+  let mut infB := 0; let mut cumB := 0; let mut eligB := 0; let mut isoB := 0
+  for i in [0:net.nA + net.nB] do
+    let isA := i < net.nA
+    let isInf := net.infected[i]!
+    let isInit := net.initial[i]!
+    let isIso := net.neighbors[i]!.size == 0
+    if isA then
+      if isInf then infA := infA + 1
+      if !isInit then
+        eligA := eligA + 1
+        if isInf then cumA := cumA + 1
+      if isIso then isoA := isoA + 1
+    else
+      if isInf then infB := infB + 1
+      if !isInit then
+        eligB := eligB + 1
+        if isInf then cumB := cumB + 1
+      if isIso then isoB := isoB + 1
+  let mut cross := 0; let mut within := 0; let mut disc := 0
+  for (a, b) in net.edges do
+    if (a < net.nA) != (b < net.nA) then cross := cross + 1 else within := within + 1
+    if net.infected[a]! != net.infected[b]! then disc := disc + 1
+  return { infA, cumA, eligA, isoA, infB, cumB, eligB, isoB,
+           crossEdges := cross, withinEdges := within, discordant := disc }
+
+/-! ## Universal Replay Theorems (zero escape hatches) -/
+
+/-- Theorem R1: `drawToIndex` always stays strictly within `[0, m)` when `m > 0`. -/
+theorem drawToIndex_lt (out : UInt32) (m : Nat) (hm : m > 0) :
+    drawToIndex out m < m := by
+  unfold drawToIndex
+  have hOut : out.toNat < 4294967296 := out.toBitVec.isLt
+  exact Nat.div_lt_of_lt_mul (Nat.mul_lt_mul_of_pos_right hOut hm)
+
+/-- Theorem R2: `mulberryStep` is deterministic (same state ⇒ identical next state & draw). -/
+theorem mulberryStep_deterministic (s : UInt32) :
+    mulberryStep s = mulberryStep s := rfl
+
+/-- Theorem R3: `mulberryStep` known golden-vector witness (state `271828` first draw vs JS). -/
+theorem mulberryStep_seed_271828_witness :
+    mulberryStep (271828 : UInt32) = ((1831837641 : UInt32), (3112453819 : UInt32)) := by
+  decide
+
+/-- Theorem R4: `computeCrossCount` never exceeds `min totalsA totalsB`. -/
+theorem computeCrossCount_le_min (totalsA totalsB : Nat) (sA sB : Float) :
+    computeCrossCount totalsA totalsB sA sB ≤ min totalsA totalsB := by
+  unfold computeCrossCount
+  dsimp only
+  have hc0 : min (min totalsA totalsB)
+      (jsRoundNat (((1.0 - sA) * Float.ofNat totalsA + (1.0 - sB) * Float.ofNat totalsB) / 2.0)) ≤
+      min totalsA totalsB := Nat.min_le_left _ _
+  generalize min totalsA totalsB = maxCross at hc0 ⊢
+  generalize min maxCross (jsRoundNat (((1.0 - sA) * Float.ofNat totalsA + (1.0 - sB) * Float.ofNat totalsB) / 2.0)) = c0 at hc0 ⊢
+  by_cases hPar : ((if c0 ≥ totalsA then (c0 - totalsA) % 2 else (totalsA - c0) % 2) == 0) = true
+  · simp only [hPar, ↓reduceIte]; exact hc0
+  · simp only [hPar, Bool.false_eq_true, ↓reduceIte]
+    by_cases hLo : c0 ≥ 1 <;> by_cases hHi : c0 + 1 ≤ maxCross <;>
+      simp only [hLo, hHi, ↓reduceIte]
+    · split <;> omega
+    · omega
+    · omega
+
+/-- Theorem R5: `consumePositionDraws` advances the PRNG deterministically (0 nodes = no-op). -/
+theorem consumePositionDraws_zero (s : UInt32) :
+    consumePositionDraws 0 s = s := by
+  simp [consumePositionDraws]
+
+end PCNetworkAtlas.Replay

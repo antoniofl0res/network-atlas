@@ -1,0 +1,16 @@
+name = "pc_network_atlas"
+version = "0.1.0"
+defaultTargets = ["network-atlas-certifier"]
+
+[[lean_lib]]
+name = "NetworkAtlasCore"
+
+[[lean_lib]]
+name = "NetworkAtlasReplay"
+
+[[lean_lib]]
+name = "JsonLite"
+
+[[lean_exe]]
+name = "network-atlas-certifier"
+root = "NetworkAtlasCertifier"

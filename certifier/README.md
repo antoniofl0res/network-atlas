@@ -1,0 +1,30 @@
+# Lean 4 Certifier (`certifier/`)
+
+Zero-dependency Lean 4 verification engine for Network Atlas (`src/model.js`).
+
+- **Toolchain:** pinned in `lean-toolchain` (`leanprover/lean4:v4.37.1`)
+- **Dependencies:** none (`lake-manifest.json` has `packages = []`)
+- **Exit codes:** `0` = CERTIFIED PASS · `1` = CERTIFIED FAIL (invariant violation / degenerate input) · `2` = CLI / IO / parse error
+
+## Modules
+
+| File | Role |
+|---|---|
+| `NetworkAtlasCore.lean` | Data model, conservation laws, SI monotonicity theorems (18 universal + 4 behavioral witnesses) |
+| `NetworkAtlasReplay.lean` | Pure Lean 4 replay of `mulberry32`, `binomialDegree`, `shuffle`, `buildNetwork`, and `stepOutbreak` |
+| `JsonLite.lean` | Fuel-bounded RFC 8259 JSON parser preserving exact decimal lexemes |
+| `NetworkAtlasCertifier.lean` | CLI binary (`certify-scenario`, `certify-experiment`, `certify-csv`, `certify-replay`, `certify-experiment-replay`) |
+| `ci-verify.mjs` | Cross-platform CI runner: generates fresh preset exports from `../src/model.js` and runs Gates 2–8 |
+
+## Scope note
+
+This checks **universal structural/monotonicity invariants** in Lean 4 core plus **bit-exact replay** on tested preset and exported runs (monitoring IEEE-754 boundary draws at `≤ 1e-12` and rejecting `NaN`/`Inf`). It does not claim a proved Lean↔JavaScript floating-point equivalence theorem, nor does it verify the WebGL/UI layer (`src/scene.js`, `src/main.js`).
+
+## Local run
+
+```bash
+cd certifier
+lake build
+cd ..
+node certifier/ci-verify.mjs
+```
