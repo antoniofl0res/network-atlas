@@ -70,6 +70,18 @@ private def parseProtectionDirection (label : String) (s : String) : Except Stri
   | "out" => .ok .outDir
   | other => .error s!"invalid protectionDirection for {label}: '{other}'"
 
+private def parseInfectionEvents (label : String) (arr : Array Json) :
+    Except String (Array InfectionEvent) := do
+  let mut out : Array InfectionEvent := Array.mkEmpty arr.size
+  for i in [0:arr.size] do
+    let je := arr[i]!
+    let lbl := s!"{label}[{i}]"
+    let step ← asNat s!"{lbl}.step" (← getField lbl je "step")
+    let nodeId ← asNat s!"{lbl}.nodeId" (← getField lbl je "nodeId")
+    let sourceId ← asNat s!"{lbl}.sourceId" (← getField lbl je "sourceId")
+    out := out.push { step, nodeId, sourceId }
+  return out
+
 private def parseInterventionParams (ver : Nat) (jp : Json) :
     Except String (Nat × ProtectionRule × ProtectionDirection × Float) := do
   if ver == 1 then
@@ -211,9 +223,10 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
     if fmt != "network-atlas-scenario" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-scenario'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1 or 2"
-    let isV2 := ver == 2
+    if ver != 1 && ver != 2 && ver != 3 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, or 3"
+    let isV2 := ver >= 2
+    let isV3 := ver == 3
 
     let scen ← getField "root" doc "scenario"
     let seed ← asInt "scenario.seed" (← getField "scenario" scen "seed")
@@ -558,6 +571,51 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
     let histArr ← asArr "history" (← getField "root" doc "history")
     v ← checkHistoryArray histArr step cumRateA cumRateB prevA prevB (recRate > 0.0) isV2 "history" v
 
+    -- Verify v3 transmission tree (`current.infectionEvents`)
+    if isV3 then
+      let evJson ← asArr "current.infectionEvents" (← getField "current" curr "infectionEvents")
+      let events ← parseInfectionEvents "current.infectionEvents" evJson
+      if events.size != cntA.cumulative + cntB.cumulative then
+        v := v.push s!"[INFECTION_EVENT_COUNT_MISMATCH] events={events.size}, cumulative={cntA.cumulative + cntB.cumulative}"
+      let mut seenEvNodes : Std.HashSet Nat := {}
+      let mut prevEvStep : Nat := 0
+      for i in [0:events.size] do
+        let ev := events[i]!
+        if ev.step == 0 || ev.step > step then
+          v := v.push s!"[INFECTION_EVENT_INVALID] events[{i}]: step={ev.step} outside 1..{step}"
+        if ev.step < prevEvStep then
+          v := v.push s!"[INFECTION_EVENT_TEMPORAL_VIOLATION] events[{i}]: step={ev.step} < previous={prevEvStep}"
+        prevEvStep := ev.step
+        if ev.nodeId == ev.sourceId then
+          v := v.push s!"[INFECTION_EVENT_INVALID] events[{i}]: self-transmission nodeId={ev.nodeId}"
+        if seenEvNodes.contains ev.nodeId then
+          v := v.push s!"[INFECTION_EVENT_DUPLICATE_NODE] events[{i}]: duplicate nodeId={ev.nodeId}"
+        else
+          seenEvNodes := seenEvNodes.insert ev.nodeId
+        if !adjPairs.contains (ev.nodeId, ev.sourceId) then
+          v := v.push s!"[INFECTION_EVENT_NOT_EDGE] events[{i}]: ({ev.sourceId} -> {ev.nodeId}) not an edge"
+        match nodeMap[ev.nodeId]?, nodeMap[ev.sourceId]? with
+        | some dst, some src =>
+          if dst.initial || dst.infectedAt != some ev.step then
+            v := v.push s!"[INFECTION_EVENT_TEMPORAL_VIOLATION] events[{i}]: dst {ev.nodeId} initial={dst.initial}, infectedAt={repr dst.infectedAt}, event.step={ev.step}"
+          if protDir == .inDir && dst.isProtected then
+            v := v.push s!"[INFECTION_EVENT_TEMPORAL_VIOLATION] events[{i}]: In-protected dst {ev.nodeId} acquired infection"
+          if protDir == .outDir && src.isProtected then
+            v := v.push s!"[INFECTION_EVENT_TEMPORAL_VIOLATION] events[{i}]: Out-protected src {ev.sourceId} transmitted"
+          match src.infectedAt with
+          | some tSrc =>
+            if tSrc >= ev.step then
+              v := v.push s!"[INFECTION_EVENT_TEMPORAL_VIOLATION] events[{i}]: src {ev.sourceId} infectedAt={tSrc} >= event.step={ev.step}"
+          | none =>
+            v := v.push s!"[INFECTION_EVENT_TEMPORAL_VIOLATION] events[{i}]: src {ev.sourceId} was never infected"
+          match src.recoveredAt with
+          | some tRec =>
+            if tRec < ev.step then
+              v := v.push s!"[INFECTION_EVENT_TEMPORAL_VIOLATION] events[{i}]: src {ev.sourceId} recoveredAt={tRec} < event.step={ev.step}"
+          | none => pure ()
+        | _, _ =>
+          v := v.push s!"[INFECTION_EVENT_INVALID] events[{i}]: unknown nodeId={ev.nodeId} or sourceId={ev.sourceId}"
+
     let summary :=
       s!"seed={seed} step={step} N={cntA.n + cntB.n} (A={cntA.n}, B={cntB.n}) " ++
       s!"|E|={edgeSet.size} (within={withinEdges}, cross={crossEdges}, discordant={discordantEdges}) " ++
@@ -588,9 +646,10 @@ private def certifyExperiment (path : String) : IO (UInt32 × String) := do
     if fmt != "network-atlas-repeated-experiment" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-repeated-experiment'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1 or 2"
-    let isV2 := ver == 2
+    if ver != 1 && ver != 2 && ver != 3 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, or 3"
+    let isV2 := ver >= 2
+    let isV3 := ver == 3
 
     let scen ← getField "root" doc "scenario"
     let baseSeed ← asNat "scenario.baseSeed" (← getField "scenario" scen "baseSeed")
@@ -724,6 +783,35 @@ private def certifyExperiment (path : String) : IO (UInt32 × String) := do
       let histArr ← asArr s!"{lbl}.history" (← getField lbl jr "history")
       v ← checkHistoryArray histArr stepsPerRep cumRateA cumRateB prevA prevB (recRate > 0.0) isV2 s!"{lbl}.history" v
 
+      if isV3 then
+        let fInfJson ← asArr s!"{lbl}.finalInfectedIds" (← getField lbl jr "finalInfectedIds")
+        let fRecJson ← asArr s!"{lbl}.finalRecoveredIds" (← getField lbl jr "finalRecoveredIds")
+        let evJson ← asArr s!"{lbl}.infectionEvents" (← getField lbl jr "infectionEvents")
+        let events ← parseInfectionEvents s!"{lbl}.infectionEvents" evJson
+        let mA ← getField s!"{lbl}.finalMetrics" fm "A"
+        let mB ← getField s!"{lbl}.finalMetrics" fm "B"
+        let totInf := (← asNat s!"{lbl}.A.infected" (← getField "A" mA "infected")) +
+          (← asNat s!"{lbl}.B.infected" (← getField "B" mB "infected"))
+        let totRec := (← asNat s!"{lbl}.A.recovered" (← getField "A" mA "recovered")) +
+          (← asNat s!"{lbl}.B.recovered" (← getField "B" mB "recovered"))
+        let totCum := (← asNat s!"{lbl}.A.cumulative" (← getField "A" mA "cumulative")) +
+          (← asNat s!"{lbl}.B.cumulative" (← getField "B" mB "cumulative"))
+        if fInfJson.size != totInf then
+          v := v.push s!"[CURRENT_INFECTED_IDS_MISMATCH] {lbl}: finalInfectedIds={fInfJson.size}, expected={totInf}"
+        if fRecJson.size != totRec then
+          v := v.push s!"[SIR_PARTITION_MISMATCH] {lbl}: finalRecoveredIds={fRecJson.size}, expected={totRec}"
+        if events.size != totCum then
+          v := v.push s!"[INFECTION_EVENT_COUNT_MISMATCH] {lbl}: events={events.size}, cumulative={totCum}"
+        let mut seenEv : Std.HashSet Nat := {}
+        for ev in events do
+          if ev.step == 0 || ev.step > stepsPerRep || ev.nodeId == ev.sourceId ||
+             ev.nodeId >= nA + nB || ev.sourceId >= nA + nB then
+            v := v.push s!"[INFECTION_EVENT_INVALID] {lbl}: invalid event ({ev.step}, {ev.nodeId}, {ev.sourceId})"
+          if seenEv.contains ev.nodeId then
+            v := v.push s!"[INFECTION_EVENT_DUPLICATE_NODE] {lbl}: duplicate nodeId={ev.nodeId}"
+          else
+            seenEv := seenEv.insert ev.nodeId
+
     -- Verify summary statistics
     let summ ← getField "root" doc "summary"
     let sMeanGap ← asFloatForGate "summary.meanGap" (← getField "summary" summ "meanGap")
@@ -848,9 +936,10 @@ private def certifyReplay (path : String) : IO (UInt32 × String) := do
     if fmt != "network-atlas-scenario" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-scenario'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1 or 2"
-    let isV2 := ver == 2
+    if ver != 1 && ver != 2 && ver != 3 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, or 3"
+    let isV2 := ver >= 2
+    let isV3 := ver == 3
 
     let scen ← getField "root" doc "scenario"
     let seed ← asInt "scenario.seed" (← getField "scenario" scen "seed")
@@ -980,6 +1069,11 @@ private def certifyReplay (path : String) : IO (UInt32 × String) := do
       v := v.push s!"[REPLAY_METRICS_MISMATCH] replayed=(infA={rc.infA},cumA={rc.cumA},infB={rc.infB},cumB={rc.cumB}), exported=(infA={eInfA},cumA={eCumA},infB={eInfB},cumB={eCumB})"
     if eCross != rc.crossEdges || eWithin != rc.withinEdges || eDisc != rc.discordant then
       v := v.push s!"[REPLAY_METRICS_MISMATCH] edges replayed=(cross={rc.crossEdges},within={rc.withinEdges},disc={rc.discordant}), exported=(cross={eCross},within={eWithin},disc={eDisc})"
+    if isV3 then
+      let evJson ← asArr "current.infectionEvents" (← getField "current" curr "infectionEvents")
+      let expEvents ← parseInfectionEvents "current.infectionEvents" evJson
+      if replayed.infectionEvents != expEvents then
+        v := v.push s!"[REPLAY_INFECTION_EVENTS_MISMATCH] replayed={replayed.infectionEvents.size}, exported={expEvents.size}"
 
     let summary :=
       s!"seed={seed} step={step} N={nA + nB} |E|={replayed.edges.size} unmatched={replayed.unmatched} " ++
@@ -1010,8 +1104,9 @@ private def certifyExperimentReplay (path : String) : IO (UInt32 × String) := d
     if fmt != "network-atlas-repeated-experiment" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-repeated-experiment'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1 or 2"
+    if ver != 1 && ver != 2 && ver != 3 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, or 3"
+    let isV3 := ver == 3
     let scen ← getField "root" doc "scenario"
     let baseSeed ← asNat "scenario.baseSeed" (← getField "scenario" scen "baseSeed")
     let jp ← getField "scenario" scen "parameters"
@@ -1090,6 +1185,29 @@ private def certifyExperimentReplay (path : String) : IO (UInt32 × String) := d
          eCross != rc.crossEdges || eWithin != rc.withinEdges || eDisc != rc.discordant then
         v := v.push s!"[REPLAY_METRICS_MISMATCH] {lbl}: replayed=(infA={rc.infA},cumA={rc.cumA},infB={rc.infB},cumB={rc.cumB},cross={rc.crossEdges},within={rc.withinEdges},disc={rc.discordant})"
         repOk := false
+      if isV3 then
+        let fInfJson ← asArr s!"{lbl}.finalInfectedIds" (← getField lbl jr "finalInfectedIds")
+        let mut expFInf : Array Nat := #[]
+        for jid in fInfJson do expFInf := expFInf.push (← asNat s!"{lbl}.finalInfectedIds[]" jid)
+        let fRecJson ← asArr s!"{lbl}.finalRecoveredIds" (← getField lbl jr "finalRecoveredIds")
+        let mut expFRec : Array Nat := #[]
+        for jid in fRecJson do expFRec := expFRec.push (← asNat s!"{lbl}.finalRecoveredIds[]" jid)
+        let mut repFInf : Array Nat := #[]
+        let mut repFRec : Array Nat := #[]
+        for idx in [0:replayed.infected.size] do
+          if replayed.infected[idx]! then repFInf := repFInf.push idx
+          if replayed.recovered[idx]! then repFRec := repFRec.push idx
+        if sortNatList repFInf != sortNatList expFInf then
+          v := v.push s!"[REPLAY_INFECTED_IDS_MISMATCH] {lbl}: replayed={repFInf.size}, exported={expFInf.size}"
+          repOk := false
+        if sortNatList repFRec != sortNatList expFRec then
+          v := v.push s!"[REPLAY_RECOVERED_IDS_MISMATCH] {lbl}: replayed={repFRec.size}, exported={expFRec.size}"
+          repOk := false
+        let evJson ← asArr s!"{lbl}.infectionEvents" (← getField lbl jr "infectionEvents")
+        let expEvents ← parseInfectionEvents s!"{lbl}.infectionEvents" evJson
+        if replayed.infectionEvents != expEvents then
+          v := v.push s!"[REPLAY_INFECTION_EVENTS_MISMATCH] {lbl}: replayed={replayed.infectionEvents.size}, exported={expEvents.size}"
+          repOk := false
       if repOk then exactMatched := exactMatched + 1
 
     let summary :=

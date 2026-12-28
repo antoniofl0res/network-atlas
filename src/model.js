@@ -298,7 +298,7 @@ export function buildNetwork(rawParams, seed = 1) {
 
   allocateProtection(nodes, params, random);
 
-  const network = { params: { ...params }, seed, nodes, edges, step: 0, randomState: seed ^ 0x9e3779b9, history: [], unmatched };
+  const network = { params: { ...params }, seed, nodes, edges, step: 0, randomState: seed ^ 0x9e3779b9, history: [], infectionEvents: [], unmatched };
   network.random = mulberry32(network.randomState);
   updateRisks(network);
   network.history.push(snapshot(network));
@@ -341,10 +341,11 @@ export function stepOutbreak(network) {
     }
   }
   network.step += 1;
-  for (const { node } of transmissions) {
+  for (const { node, source } of transmissions) {
     node.infected = true;
     node.everInfected = true;
     node.infectedAt = network.step;
+    network.infectionEvents.push({ step: network.step, nodeId: node.id, sourceId: source.id });
   }
   for (const node of recoveries) {
     node.infected = false;
@@ -367,6 +368,7 @@ export function resetOutbreak(network) {
     node.recoveredAt = null;
   }
   network.history = [];
+  network.infectionEvents = [];
   updateRisks(network);
   network.history.push(snapshot(network));
 }

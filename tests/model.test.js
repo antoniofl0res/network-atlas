@@ -259,3 +259,23 @@ test('SIR recovery conserves S + I + R = n and keeps everInfected monotone while
     assert.ok(net.history[i].everB >= net.history[i - 1].everB - 1e-12);
   }
 });
+
+test('infectionEvents records exact transmission tree and clears on reset', () => {
+  const net = buildNetwork({ ...PRESETS.mixing, recoveryRate: 0.15 }, 271828);
+  assert.equal(net.infectionEvents.length, 0);
+  for (let i = 0; i < 15; i += 1) stepOutbreak(net);
+  const m = getMetrics(net);
+  assert.equal(net.infectionEvents.length, m.A.cumulative + m.B.cumulative);
+  const seen = new Set();
+  for (const ev of net.infectionEvents) {
+    assert.equal(seen.has(ev.nodeId), false, 'each node infected at most once');
+    seen.add(ev.nodeId);
+    const dst = net.nodes[ev.nodeId];
+    const src = net.nodes[ev.sourceId];
+    assert.equal(dst.infectedAt, ev.step);
+    assert.ok(src.infectedAt < ev.step, 'source infected strictly before transmission step');
+    assert.ok(dst.neighbors.includes(src), 'transmission occurs along a graph edge');
+  }
+  resetOutbreak(net);
+  assert.equal(net.infectionEvents.length, 0);
+});

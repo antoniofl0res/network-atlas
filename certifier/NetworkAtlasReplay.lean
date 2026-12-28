@@ -57,6 +57,7 @@ structure ReplayedNetwork where
   recoveredAt     : Array (Option Nat)
   initialIds      : Array Nat
   protectedIds    : Array Nat
+  infectionEvents : Array InfectionEvent
   step            : Nat
   initRandomState : UInt32
   rngState        : UInt32
@@ -358,7 +359,7 @@ def buildNetwork (params : SimParams) (seed : Int) : ReplayedNetwork := Id.run d
   return {
     params, seed, nA, nB, degreeTargets, neighbors, edges, unmatched,
     initial, infected, recovered, everInfected, isProtected, infectedAt, recoveredAt,
-    initialIds, protectedIds,
+    initialIds, protectedIds, infectionEvents := #[],
     step := 0, initRandomState := initRand, rngState := initRand, boundaryDraws := 0
   }
 
@@ -368,20 +369,20 @@ def stepOutbreak (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
   let dir := net.params.protectionDirection
   let recRate := net.params.recoveryRate
   let mut s := net.rngState
-  let mut transmitted : Array Nat := #[]
+  let mut transmitted : Array (Nat × Nat) := #[]
   let mut newlyRecovered : Array Nat := #[]
   let mut bDraws := net.boundaryDraws
   for i in [0:n] do
     let blockedIn := dir == .inDir && net.isProtected[i]!
     if !net.infected[i]! && !net.recovered[i]! && !blockedIn then
       let nbs := net.neighbors[i]!
-      let mut infCount : Nat := 0
+      let mut sources : Array Nat := #[]
       for nb in nbs do
         if net.infected[nb]! && !(dir == .outDir && net.isProtected[nb]!) then
-          infCount := infCount + 1
-      if infCount > 0 then
+          sources := sources.push nb
+      if sources.size > 0 then
         let pG := if i < net.nA then net.params.pA else net.params.pB
-        let risk := 1.0 - Float.pow (1.0 - pG) (Float.ofNat infCount)
+        let risk := 1.0 - Float.pow (1.0 - pG) (Float.ofNat sources.size)
         if risk > 0.0 then
           let (s1, out) := mulberryStep s
           s := s1
@@ -389,10 +390,11 @@ def stepOutbreak (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
           if (u - risk).abs <= 1.0e-12 then
             bDraws := bDraws + 1
           if u < risk then
-            -- Consume one PRNG draw picking the source among transmitting neighbors
-            let (s2, _) := mulberryStep s
+            -- Consume one PRNG draw picking the exact source among transmitting neighbors
+            let (s2, out2) := mulberryStep s
             s := s2
-            transmitted := transmitted.push i
+            let srcId := sources[drawToIndex out2 sources.size]!
+            transmitted := transmitted.push (i, srcId)
   if recRate > 0.0 then
     for i in [0:n] do
       if net.infected[i]! then
@@ -409,17 +411,19 @@ def stepOutbreak (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
   let mut ever := net.everInfected
   let mut infAt := net.infectedAt
   let mut recAt := net.recoveredAt
-  for nid in transmitted do
+  let mut events := net.infectionEvents
+  for (nid, srcId) in transmitted do
     inf := inf.set! nid true
     ever := ever.set! nid true
     infAt := infAt.set! nid (some nextStep)
+    events := events.push { step := nextStep, nodeId := nid, sourceId := srcId }
   for nid in newlyRecovered do
     inf := inf.set! nid false
     recArr := recArr.set! nid true
     recAt := recAt.set! nid (some nextStep)
   return { net with
     infected := inf, recovered := recArr, everInfected := ever,
-    infectedAt := infAt, recoveredAt := recAt,
+    infectedAt := infAt, recoveredAt := recAt, infectionEvents := events,
     step := nextStep, rngState := s, boundaryDraws := bDraws }
 
 /-- Run `steps` synchronous steps from a built network. -/
