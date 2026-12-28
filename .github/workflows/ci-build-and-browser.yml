@@ -1,0 +1,54 @@
+name: Build & Browser Verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-and-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-browser:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright browser verification
+        shell: bash
+        run: |
+          npx vite preview --host 127.0.0.1 --port 7100 --strictPort &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:7100 >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          TEST_URL=http://127.0.0.1:7100 node tests/browser-verify.mjs

@@ -153,6 +153,7 @@ try {
   assert.ok(!Number.isNaN(Date.parse(experiment.exportedAt)));
   assert.deepEqual(experiment.scenario.parameters, experimentState.params);
   assert.equal(experiment.scenario.baseSeed, experimentState.seed);
+  assert.equal(experiment.scenario.description, null);
   assert.equal(experiment.design.replicates, 3);
   assert.equal(experiment.design.stepsPerReplicate, 5);
   assert.equal(experiment.replicates.length, 3);
@@ -167,6 +168,16 @@ try {
     assert.ok(Number.isFinite(replicate.finalMetrics.gap));
   }
   assert.ok(Number.isFinite(experiment.summary.meanGap));
+  await page.locator('#experimentDescription').fill('  Arm A: High Mixing (v2)!  ');
+  assert.equal(await page.locator('#experimentResults').isVisible(), true);
+  assert.ok((await page.locator('#experimentSetup').textContent()).includes('Arm A: High Mixing (v2)!'));
+  const taggedDownloadPromise = page.waitForEvent('download');
+  await page.locator('#downloadExperimentBtn').click();
+  const taggedDownload = await taggedDownloadPromise;
+  assert.equal(taggedDownload.suggestedFilename(), `network-atlas-experiment-seed-${experimentState.seed}-3r-5s-arm-a-high-mixing-v2.json`);
+  const taggedExperiment = JSON.parse(await readFile(await taggedDownload.path(), 'utf8'));
+  assert.equal(taggedExperiment.scenario.description, 'Arm A: High Mixing (v2)!');
+  await page.locator('#experimentDescription').fill('');
   await page.locator('#experimentDialog').screenshot({ path: path.join(outputDir, 'experiment-export.jpg'), type: 'jpeg', quality: 88 });
   await page.locator('#experimentDialog .dialog-close').first().click();
   results.experimentSettingsAndExport = true;
