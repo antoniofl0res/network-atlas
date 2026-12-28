@@ -71,12 +71,13 @@ function buildScenarioPayload(name, params, seed, steps) {
     network,
     payload: {
       format: 'network-atlas-scenario',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       scenario: { name, seed, parameters: { ...network.params }, maximumSteps: MAX_STEPS },
       initialConditions: {
         randomState: network.randomState,
         infectedIds: network.nodes.filter((node) => node.initial).map((node) => node.id),
+        protectedIds: network.nodes.filter((node) => node.protected).map((node) => node.id),
         prevalence: initialPrevalence,
       },
       current: {
@@ -85,6 +86,7 @@ function buildScenarioPayload(name, params, seed, steps) {
         metrics: getMetrics(network),
         meanField: meanField(network),
         infectedIds: network.nodes.filter((node) => node.infected).map((node) => node.id),
+        recoveredIds: network.nodes.filter((node) => node.recovered).map((node) => node.id),
         unmatchedPairings: network.unmatched,
       },
       network: {
@@ -96,8 +98,12 @@ function buildScenarioPayload(name, params, seed, steps) {
           degree: node.neighbors.length,
           neighborIds: node.neighbors.map((neighbor) => neighbor.id),
           infected: node.infected,
+          recovered: node.recovered,
+          everInfected: node.everInfected,
           initial: node.initial,
           infectedAt: node.infectedAt,
+          recoveredAt: node.recoveredAt,
+          protected: node.protected,
           exposure: node.exposure,
           infectiousNeighbors: node.infectiousNeighbors,
           risk: node.risk,
@@ -130,6 +136,7 @@ function buildExperimentPayload(name, params, baseSeed, runs, steps) {
       initialRandomState: network.randomState,
       finalRandomState: network.random.getState(),
       initialInfectedIds,
+      protectedIds: network.nodes.filter((node) => node.protected).map((node) => node.id),
       finalMetrics,
       unmatchedPairings: network.unmatched,
       history: network.history.map((point) => ({ ...point })),
@@ -138,7 +145,7 @@ function buildExperimentPayload(name, params, baseSeed, runs, steps) {
   const sorted = [...gaps].sort((a, b) => a - b);
   return {
     format: 'network-atlas-repeated-experiment',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     scenario: { name, baseSeed, parameters: { ...params } },
     design: { replicates: runs, stepsPerReplicate: steps, seedIncrement: 9973 },
@@ -240,6 +247,35 @@ try {
   const rMinRep = runCert(['certify-replay', minRatioPath]);
   allOk &= assertGate('G7_REPLAY_1000_vs_10', rMinRep.status === 0 && rMinRep.stdout.startsWith('CERTIFIED: PASS'), `exit=${rMinRep.status} ${rMinRep.stdout.replace(/\n/g, ' | ')}`);
 
+  // v2 Protected Slots (In/Out × random/highest-degree/bridge) + SIR Recovery (r > 0)
+  const v2Cases = [
+    ['v2_in_random', { ...PRESETS.mixing, protectionBudget: 120, protectionRule: 'random', protectionDirection: 'in', recoveryRate: 0 }],
+    ['v2_in_deg_sir', { ...PRESETS.mixing, protectionBudget: 120, protectionRule: 'highest-degree', protectionDirection: 'in', recoveryRate: 0.15 }],
+    ['v2_out_bridge_sir', { ...PRESETS.unequal, protectionBudget: 100, protectionRule: 'bridge', protectionDirection: 'out', recoveryRate: 0.20 }],
+    ['v2_clamped_budget', { ...PRESETS.equal, nA: 20, nB: 20, protectionBudget: 500, protectionRule: 'bridge', protectionDirection: 'in', recoveryRate: 0.10 }],
+  ];
+  let sirScenario = null;
+  for (const [tag, v2p] of v2Cases) {
+    const { label: _l, ...cleanP } = v2p;
+    const { payload } = buildScenarioPayload(tag, cleanP, seed, 25);
+    const vp = path.join(TMP_DIR, `${tag}.json`);
+    fs.writeFileSync(vp, JSON.stringify(payload));
+    const rId = runCert(['certify-scenario', vp]);
+    allOk &= assertGate(`G7_ID_${tag}`, rId.status === 0 && rId.stdout.startsWith('CERTIFIED: PASS'), `exit=${rId.status}`);
+    const rRep = runCert(['certify-replay', vp]);
+    allOk &= assertGate(`G7_REPLAY_${tag}`, rRep.status === 0 && rRep.stdout.startsWith('CERTIFIED: PASS'), `exit=${rRep.status} ${rRep.stdout.replace(/\n/g, ' | ')}`);
+    if (tag === 'v2_out_bridge_sir') sirScenario = payload;
+  }
+  const v2Exp = buildExperimentPayload('v2 SIR + Bridge Out', {
+    ...expParams, protectionBudget: 80, protectionRule: 'bridge', protectionDirection: 'out', recoveryRate: 0.15,
+  }, seed, 10, 20);
+  const v2ExpPath = path.join(TMP_DIR, 'v2-experiment.json');
+  fs.writeFileSync(v2ExpPath, JSON.stringify(v2Exp));
+  const rV2ExpId = runCert(['certify-experiment', v2ExpPath]);
+  allOk &= assertGate('G7_V2_EXP_ID', rV2ExpId.status === 0 && rV2ExpId.stdout.startsWith('CERTIFIED: PASS'), `exit=${rV2ExpId.status}`);
+  const rV2ExpRep = runCert(['certify-experiment-replay', v2ExpPath]);
+  allOk &= assertGate('G7_V2_EXP_REPLAY', rV2ExpRep.status === 0 && rV2ExpRep.stdout.startsWith('CERTIFIED: PASS'), `exit=${rV2ExpRep.status} ${rV2ExpRep.stdout.replace(/\n/g, ' | ')}`);
+
   // Gate 8: adversarial injections (exit 1 + named violation)
   console.log('\n--- Gate 8: Adversarial Bug Injections (expect exit 1 + named tag) ---');
   function adv(name, cmd, file, content, tag) {
@@ -290,6 +326,17 @@ try {
   }, '[REPLAY_RNG_STATE_MISMATCH]');
   const headerOnly = baseCsv.trim().split(/\r?\n/).filter((l) => l.startsWith('#') || l.startsWith('step,')).join('\n') + '\n';
   adv('csv_header_only', 'certify-csv', 'header_only.csv', headerOnly, '[EMPTY_INPUT]');
+  advJson('v2_sir_disjoint_break', 'certify-scenario', sirScenario, (d) => {
+    const recNode = d.network.nodes.find((n) => n.recovered);
+    recNode.infected = true;
+  }, '[NODE_SIR_INVARIANT]');
+  advJson('v2_prot_budget_break', 'certify-scenario', sirScenario, (d) => {
+    const unprot = d.network.nodes.find((n) => !n.protected);
+    unprot.protected = true;
+  }, '[PROTECTION_BUDGET_MISMATCH]');
+  advJson('v2_replay_prot_mismatch', 'certify-replay', sirScenario, (d) => {
+    d.network.nodes[0].protected = !d.network.nodes[0].protected;
+  }, '[REPLAY_PROTECTED_MISMATCH]');
 
   console.log(`\nOVERALL: ${allOk ? 'ALL CI GATES PASSED' : 'SOME CI GATES FAILED'}`);
   process.exitCode = allOk ? 0 : 1;

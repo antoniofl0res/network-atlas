@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { isEdgeDiscordant } from './model.js';
 
 const COLORS = {
   background: 0x102b30,
   grid: 0x2a4a4e,
   A: { susceptible: 0xb96c58, initial: 0xff8d70, acquired: 0xffb59f },
   B: { susceptible: 0x4e8ba0, initial: 0x70d1ed, acquired: 0xb2e9f8 },
+  recovered: 0x6f8488,
+  protected: 0x34d399,
   glow: 0xffd77d,
 };
 
@@ -194,6 +197,12 @@ export class NetworkScene {
     this.halos.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.dynamic.add(this.halos);
 
+    const ringGeometry = new THREE.TorusGeometry(0.115, 0.018, 6, 16);
+    const ringMaterial = new THREE.MeshBasicMaterial({ color: COLORS.protected, transparent: true, opacity: 0.9, depthWrite: false });
+    this.protectedRings = new THREE.InstancedMesh(ringGeometry, ringMaterial, network.nodes.length);
+    this.protectedRings.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.dynamic.add(this.protectedRings);
+
     this.pulseMesh = new THREE.InstancedMesh(
       new THREE.IcosahedronGeometry(0.045, 0),
       new THREE.MeshBasicMaterial({ color: COLORS.glow }),
@@ -307,8 +316,9 @@ export class NetworkScene {
     let offset = 0;
     this.frontierCount = 0;
     this.frontierVisibleCount = 0;
+    const dir = this.network.params.protectionDirection || 'in';
     for (const edge of this.network.edges) {
-      if (edge.a.infected === edge.b.infected) continue;
+      if (!isEdgeDiscordant(edge, dir)) continue;
       this.frontierCount += 1;
       if (this.selectedId !== null && edge.a.id !== this.selectedId && edge.b.id !== this.selectedId) continue;
       for (const node of [edge.a, edge.b]) {
@@ -340,11 +350,11 @@ export class NetworkScene {
         const status = !node.infected ? 'susceptible' : node.initial ? 'initial' : 'acquired';
         const selected = node.id === this.selectedId;
         const inFocus = !focusIds || focusIds.has(node.id);
-        const scale = selected ? 1.75 : !inFocus ? 0.62 : node.infected ? 1.22 : 1;
+        const scale = selected ? 1.75 : !inFocus ? 0.62 : node.recovered ? 0.88 : node.infected ? 1.22 : 1;
         scaleVector.setScalar(scale);
         matrix.compose(node.position, quaternion, scaleVector);
         mesh.setMatrixAt(index, matrix);
-        color.setHex(COLORS[group][status]);
+        color.setHex(node.recovered ? COLORS.recovered : COLORS[group][status]);
         if (!inFocus) color.lerp(background, 0.9);
         mesh.setColorAt(index, color);
       });
@@ -360,6 +370,18 @@ export class NetworkScene {
       this.halos.setMatrixAt(index, matrix);
     });
     this.halos.instanceMatrix.needsUpdate = true;
+
+    let protCount = 0;
+    this.network.nodes.forEach((node, index) => {
+      const inFocus = !focusIds || focusIds.has(node.id);
+      const show = node.protected && inFocus;
+      if (show) protCount += 1;
+      const scale = show ? (node.id === this.selectedId ? 1.55 : 1.0) : 0;
+      matrix.compose(node.position, quaternion, scaleVector.setScalar(scale));
+      this.protectedRings.setMatrixAt(index, matrix);
+    });
+    this.protectedRings.instanceMatrix.needsUpdate = true;
+    this.protectedRings.visible = protCount > 0;
 
     const selected = this.network.nodes[this.selectedId];
     this.selection.visible = Boolean(selected);

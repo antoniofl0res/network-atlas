@@ -204,3 +204,43 @@ test('minimum-size network supports 10 people per group and 100:1 group ratio', 
   assert.equal(mRatio.B.n, 10);
   assert.ok(Number.isFinite(mRatio.B.cumulativeRate));
 });
+
+test('protected slots: In blocks acquisition among initially susceptible, Out blocks onward across all nodes', () => {
+  const netIn = buildNetwork({
+    ...PRESETS.mixing, protectionBudget: 100, protectionRule: 'highest-degree', protectionDirection: 'in',
+  }, 271828);
+  const protIn = netIn.nodes.filter((n) => n.protected);
+  assert.equal(protIn.length, 100);
+  for (const n of protIn) {
+    assert.equal(n.initial, false, 'In-protected node cannot be an initial seed');
+    assert.equal(n.risk, 0, 'In-protected node has zero acquisition risk');
+  }
+  for (let i = 0; i < 15; i += 1) stepOutbreak(netIn);
+  for (const n of protIn) assert.equal(n.everInfected, false, 'In-protected node never acquires infection');
+
+  const netOut = buildNetwork({
+    ...PRESETS.equal, nA: 20, nB: 20, protectionBudget: 500, protectionRule: 'bridge', protectionDirection: 'out',
+  }, 271828);
+  assert.equal(netOut.nodes.filter((n) => n.protected).length, 40, 'Budget clamps to eligible node count');
+  const before = getMetrics(netOut).A.everInfected + getMetrics(netOut).B.everInfected;
+  for (let i = 0; i < 10; i += 1) stepOutbreak(netOut);
+  const after = getMetrics(netOut).A.everInfected + getMetrics(netOut).B.everInfected;
+  assert.equal(after, before, '100% Out-protected network produces zero new transmissions');
+});
+
+test('SIR recovery conserves S + I + R = n and keeps everInfected monotone while active infected declines', () => {
+  const net = buildNetwork({
+    ...PRESETS.mixing, recoveryRate: 0.25,
+  }, 271828);
+  for (let i = 0; i < 30; i += 1) stepOutbreak(net);
+  const m = getMetrics(net);
+  for (const g of ['A', 'B']) {
+    assert.equal(m[g].everInfected, m[g].infected + m[g].recovered);
+    assert.equal(m[g].everInfected, net.nodes.filter((n) => n.group === g && n.initial).length + m[g].cumulative);
+  }
+  assert.ok(m.A.recovered + m.B.recovered > 0, 'some infected nodes recover at r = 0.25');
+  for (let i = 1; i < net.history.length; i += 1) {
+    assert.ok(net.history[i].everA >= net.history[i - 1].everA - 1e-12);
+    assert.ok(net.history[i].everB >= net.history[i - 1].everB - 1e-12);
+  }
+});
