@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {
   PRESETS, MAX_STEPS, buildNetwork, stepOutbreak, resetOutbreak, getMetrics,
   toggleInitialInfection, balanceMixing, meanField, log10ToProbability,
-  probabilityToLog10, formatProbability, mulberry32, binomialDegree,
+  probabilityToLog10, log10ToPrevalence, prevalenceToLog10, LOG10_PREVALENCE_ZERO,
+  formatProbability, mulberry32, binomialDegree,
 } from '../src/model.js';
 
 function edgeKey(edge) {
@@ -148,6 +149,20 @@ test('log10 controls cover 0.01% to 100% with readable labels', () => {
   assert.equal(formatProbability(0.01), '1.00%');
   assert.equal(formatProbability(0.12), '12.0%');
   assert.equal(formatProbability(1), '100%');
+});
+
+test('log10 initial prevalence controls cover exact 0% and 0.1% to 100%', () => {
+  assert.equal(log10ToPrevalence(LOG10_PREVALENCE_ZERO), 0);
+  assert.equal(prevalenceToLog10(0), LOG10_PREVALENCE_ZERO);
+  assert.ok(Math.abs(log10ToPrevalence(-1) - 0.001) < 1e-12);
+  assert.ok(Math.abs(log10ToPrevalence(0) - 0.01) < 1e-12);
+  assert.ok(Math.abs(log10ToPrevalence(1) - 0.1) < 1e-12);
+  assert.equal(log10ToPrevalence(2), 1);
+  for (const val of [0.05, 0.12, 0.32, 0.40]) {
+    assert.ok(Math.abs(log10ToPrevalence(prevalenceToLog10(val)) - val) < 1e-12);
+  }
+  assert.equal(formatProbability(0), '0%');
+  assert.equal(formatProbability(0.001), '0.10%');
 });
 
 test('maximum-size network supports 2,000 people and mean target degree 16', () => {

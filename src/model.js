@@ -54,6 +54,9 @@ export const percent = (value, digits = 1) => `${(value * 100).toFixed(digits)}%
 export const signedPP = (value) => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)} pp`;
 export const log10ToProbability = (value) => clamp(10 ** value / 100, 0.0001, 1);
 export const probabilityToLog10 = (value) => Math.log10(clamp(value, 0.0001, 1) * 100);
+export const LOG10_PREVALENCE_ZERO = -1.05;
+export const log10ToPrevalence = (value) => (value <= -1.025 ? 0 : clamp(10 ** value / 100, 0.001, 1));
+export const prevalenceToLog10 = (value) => (value <= 0 ? LOG10_PREVALENCE_ZERO : Math.log10(clamp(value, 0.001, 1) * 100));
 export function formatProbability(value) {
   const percentage = value * 100;
   if (percentage >= 99.95) return '100%';
