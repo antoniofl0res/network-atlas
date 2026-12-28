@@ -12,7 +12,7 @@ import {
 import {
   PRESETS, MAX_STEPS, buildNetwork, stepOutbreak, resetOutbreak, toggleInitialInfection,
   getMetrics, updateRisks, meanField, balanceMixing, minimumMixing, percent, signedPP, clamp,
-  formatProbability, log10ToProbability, probabilityToLog10,
+  formatProbability, log10ToProbability, probabilityToLog10, log10ToPrevalence, prevalenceToLog10,
 } from './model.js';
 import { NetworkScene } from './scene.js';
 
@@ -125,15 +125,23 @@ function rebuildNetwork({ notify = false } = {}) {
 function syncControls() {
   for (const key of paramsKeys) {
     const slider = $(`slider${key.toUpperCase()}`);
-    if (slider) slider.value = inputIsLogProbability(key) ? probabilityToLog10(state.params[key]).toFixed(2) : state.params[key];
+    if (slider) {
+      slider.value = inputIsLogProbability(key)
+        ? probabilityToLog10(state.params[key]).toFixed(2)
+        : inputIsLogPrevalence(key)
+          ? prevalenceToLog10(state.params[key]).toFixed(2)
+          : state.params[key];
+    }
   }
   const p = state.params;
   $('valNA').textContent = p.nA;
   $('valNB').textContent = p.nB;
   $('valSA').textContent = p.sA.toFixed(2);
   $('valSB').textContent = p.sB.toFixed(2);
-  $('valCA').textContent = percent(p.cA, 0);
-  $('valCB').textContent = percent(p.cB, 0);
+  $('valCA').textContent = formatProbability(p.cA);
+  $('valCB').textContent = formatProbability(p.cB);
+  $('sliderCA').setAttribute('aria-valuetext', formatProbability(p.cA));
+  $('sliderCB').setAttribute('aria-valuetext', formatProbability(p.cB));
   $('valKA').textContent = p.kA;
   $('valKB').textContent = p.kB;
   $('valPA').textContent = formatProbability(p.pA);
@@ -442,6 +450,10 @@ function inputIsLogProbability(key) {
   return key === 'pA' || key === 'pB';
 }
 
+function inputIsLogPrevalence(key) {
+  return key === 'cA' || key === 'cB';
+}
+
 function handleSlider(event) {
   const input = event.currentTarget;
   const key = input.dataset.param;
@@ -450,7 +462,9 @@ function handleSlider(event) {
     ? Number.parseInt(input.value, 10)
     : inputIsLogProbability(key)
       ? log10ToProbability(Number.parseFloat(input.value))
-      : Number.parseFloat(input.value);
+      : inputIsLogPrevalence(key)
+        ? log10ToPrevalence(Number.parseFloat(input.value))
+        : Number.parseFloat(input.value);
   if (key === 'sA' || key === 'sB') {
     const balanced = balanceMixing(state.params, input.dataset.driver);
     Object.assign(state.params, balanced);
