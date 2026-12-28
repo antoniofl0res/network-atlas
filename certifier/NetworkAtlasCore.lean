@@ -1,0 +1,420 @@
+/-
+  NetworkAtlasCore.lean
+  Proof-Carrying Network Atlas Certifier (PC-Network-Atlas) — Module 1
+
+  Pure Lean 4 core formalization of the Network Atlas contact-network SI
+  epidemic simulator data model, conservation laws, monotonicity invariants,
+  and behavioral bug witnesses.
+
+  Zero external dependencies (pure Lean 4 core, no Mathlib, zero escape hatches).
+  All structural graph, compartment, and stub-conservation checks use exact
+  integer (`Nat` / `Int` / `UInt32`) arithmetic. IEEE-754 `Float` checks are
+  explicitly guarded against non-finite (`NaN` / `Inf`) values.
+-/
+
+namespace PCNetworkAtlas.Core
+
+/-- Population group identifier matching `src/model.js`. -/
+inductive Group where
+  | A
+  | B
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Structural edge record connecting two node IDs. -/
+structure Edge where
+  a : Nat
+  b : Nat
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Per-node state exported in `network-atlas-scenario` JSON. -/
+structure NodeState where
+  id                  : Nat
+  group               : Group
+  degreeTarget        : Nat
+  degree              : Nat
+  neighborIds         : List Nat
+  infected            : Bool
+  initial             : Bool
+  infectedAt          : Option Nat
+  infectiousNeighbors : Nat
+  exposure            : Float
+  risk                : Float
+  deriving Repr, Inhabited
+
+/-- Group-level exact integer counts aggregated directly from `NodeState` list. -/
+structure GroupCounts where
+  n               : Nat := 0
+  infected        : Nat := 0
+  susceptible     : Nat := 0
+  initial         : Nat := 0
+  eligible        : Nat := 0
+  cumulative      : Nat := 0
+  isolated        : Nat := 0
+  targetDegreeSum : Nat := 0
+  degreeSum       : Nat := 0
+  deriving DecidableEq, Repr, Inhabited
+
+/-- History snapshot point exported at each simulation step. -/
+structure HistoryPoint where
+  t         : Nat
+  cumRateA  : Float
+  cumRateB  : Float
+  prevA     : Float
+  prevB     : Float
+  deriving Repr, Inhabited
+
+/-- Canonical undirected edge representation `(min a b, max a b)`. -/
+def edgeCanonical (a b : Nat) : Nat × Nat :=
+  if a ≤ b then (a, b) else (b, a)
+
+/-- True iff an edge connects nodes in different groups. -/
+def edgeIsCross (g1 g2 : Group) : Bool :=
+  g1 != g2
+
+/-- True iff an edge joins one infectious node and one susceptible node. -/
+def edgeIsDiscordant (i1 i2 : Bool) : Bool :=
+  i1 != i2
+
+/-- Normalize a signed 32-bit JS bitwise result to unsigned 32-bit (`>>> 0`). -/
+def normalizeUInt32 (i : Int) : UInt32 :=
+  let m : Int := 4294967296
+  let r : Int := i % m
+  let pos : Int := if r < 0 then r + m else r
+  UInt32.ofNat pos.toNat
+
+/-- Initial PRNG state computed by `buildNetwork`: `seed ^ 0x9e3779b9`. -/
+def initialRandomStateU32 (seed : Int) : UInt32 :=
+  normalizeUInt32 seed ^^^ (0x9e3779b9 : UInt32)
+
+/-- Replicate seed progression matching `src/experiment-worker.js`. -/
+def replicateSeed (baseSeed : Nat) (runIndex : Nat) : Nat :=
+  (baseSeed + runIndex * 9973) % 2147483647
+
+/-- Explicit finite-float check: rejects both `NaN` and `±Inf`. -/
+def floatFinite (x : Float) : Bool :=
+  !x.isNaN && !x.isInf
+
+/-- Finite-guarded approximate equality. Always returns `false` on non-finite inputs. -/
+def approxEq (a b tol : Float) : Bool :=
+  floatFinite a && floatFinite b && floatFinite tol && tol >= 0.0 && (a - b).abs <= tol
+
+/-- Finite-guarded unit-interval check `[0, 1]`. -/
+def inUnitInterval (x : Float) : Bool :=
+  floatFinite x && x >= 0.0 && x <= 1.0
+
+/-- Exact discrete transmission risk mirroring `1 - (1 - p)^infectious`. -/
+def expectedNodeRisk (infected : Bool) (p : Float) (infectious : Nat) : Float :=
+  if infected then 0.0 else 1.0 - Float.pow (1.0 - p) (Float.ofNat infectious)
+
+/-- Mean-field exposure `e = s*cSelf + (1 - s)*cOther` mirroring `meanField()`. -/
+def meanFieldExposure (s cSelf cOther : Float) : Float :=
+  s * cSelf + (1.0 - s) * cOther
+
+/-- Mean-field per-step risk `1 - (1 - p*e)^k` mirroring `meanField()`. -/
+def meanFieldRisk (p e : Float) (k : Nat) : Float :=
+  1.0 - Float.pow (1.0 - p * e) (Float.ofNat k)
+
+/-- Linear-interpolation quantile matching `quantile(sorted, q)` in `src/main.js`. -/
+def linearQuantile (sorted : Array Float) (q : Float) : Option Float :=
+  if sorted.size == 0 || !floatFinite q then
+    none
+  else if sorted.size == 1 then
+    some sorted[0]!
+  else
+    let pos := Float.ofNat (sorted.size - 1) * q
+    let baseF := Float.floor pos
+    let base := baseF.toUInt64.toNat
+    let rest := pos - baseF
+    let lo := sorted[min base (sorted.size - 1)]!
+    if base + 1 < sorted.size then
+      let hi := sorted[base + 1]!
+      some (lo + rest * (hi - lo))
+    else
+      some lo
+
+/-- Aggregate exact integer compartment and degree counts for one group. -/
+def aggregateGroup : List NodeState → GroupCounts
+  | [] => {}
+  | node :: rest =>
+    let tail := aggregateGroup rest
+    let infInc := if node.infected then 1 else 0
+    let susInc := if node.infected then 0 else 1
+    let initInc := if node.initial then 1 else 0
+    let eligInc := if node.initial then 0 else 1
+    let cumInc := if !node.initial && node.infected then 1 else 0
+    let isoInc := if node.degree == 0 then 1 else 0
+    {
+      n               := tail.n + 1
+      infected        := tail.infected + infInc
+      susceptible     := tail.susceptible + susInc
+      initial         := tail.initial + initInc
+      eligible        := tail.eligible + eligInc
+      cumulative      := tail.cumulative + cumInc
+      isolated        := tail.isolated + isoInc
+      targetDegreeSum := tail.targetDegreeSum + node.degreeTarget
+      degreeSum       := tail.degreeSum + node.degree
+    }
+
+/-- Count `(crossEdges, withinEdges)` from a list of node-group pairs. -/
+def partitionEdges : List (Group × Group) → Nat × Nat
+  | [] => (0, 0)
+  | (g1, g2) :: rest =>
+    let (c, w) := partitionEdges rest
+    if edgeIsCross g1 g2 then (c + 1, w) else (c, w + 1)
+
+/-- Exact SI node-consistency predicate at simulation step `step`. -/
+def nodeSIConsistent (step : Nat) (n : NodeState) : Bool :=
+  let initOk := !n.initial || (n.infected && n.infectedAt == some 0)
+  let infOk :=
+    match n.infected, n.infectedAt with
+    | true, some t  => t ≤ step
+    | false, none   => true
+    | _, _          => false
+  initOk && infOk
+
+/-- Apply a single monotone SI infection transition to a node list. -/
+def applyInfections (newlyInfected : NodeState → Bool) (nodes : List NodeState) : List NodeState :=
+  nodes.map fun n =>
+    if n.infected || newlyInfected n then
+      { n with infected := true }
+    else
+      n
+
+/-- Stub-parity predicate actually enforced by `buildNetwork` in `src/model.js` (Group A only). -/
+def oneSidedParityOk (totalsA _totalsB crossCount : Nat) : Bool :=
+  (totalsA - crossCount) % 2 == 0
+
+/-- Two-sided stub-parity predicate required for zero forced-odd unmatched stubs in both groups. -/
+def twoSidedParityOk (totalsA totalsB crossCount : Nat) : Bool :=
+  crossCount ≤ totalsA && crossCount ≤ totalsB &&
+    (totalsA - crossCount) % 2 == 0 && (totalsB - crossCount) % 2 == 0
+
+/-- Abstract comparison helper modeling finite-guarded vs unguarded threshold checks. -/
+def guardedExceeds (isFinite : Bool) (exceeds : Bool) : Bool :=
+  !isFinite || exceeds
+
+/-! ## Universal Theorems (all inputs, zero escape hatches) -/
+
+/-- Theorem 1: Canonical undirected edge key is symmetric. -/
+theorem edgeCanonical_symm (a b : Nat) : edgeCanonical a b = edgeCanonical b a := by
+  unfold edgeCanonical
+  by_cases h1 : a ≤ b
+  · by_cases h2 : b ≤ a
+    · have heq : a = b := Nat.le_antisymm h1 h2
+      simp [heq]
+    · simp [h1, h2]
+  · have h2 : b ≤ a := Nat.le_of_lt (Nat.gt_of_not_le h1)
+    simp [h1, h2]
+
+/-- Theorem 2: Canonical undirected edge key is ordered (`fst ≤ snd`). -/
+theorem edgeCanonical_fst_le_snd (a b : Nat) : (edgeCanonical a b).1 ≤ (edgeCanonical a b).2 := by
+  unfold edgeCanonical
+  by_cases h : a ≤ b
+  · simp [h]
+  · simp [h]
+    exact Nat.le_of_lt (Nat.gt_of_not_le h)
+
+/-- Theorem 3: Cross-group classification is symmetric. -/
+theorem edgeIsCross_symm (g1 g2 : Group) : edgeIsCross g1 g2 = edgeIsCross g2 g1 := by
+  cases g1 <;> cases g2 <;> rfl
+
+/-- Theorem 4: Discordant-edge classification is symmetric. -/
+theorem edgeIsDiscordant_symm (i1 i2 : Bool) :
+    edgeIsDiscordant i1 i2 = edgeIsDiscordant i2 i1 := by
+  cases i1 <;> cases i2 <;> rfl
+
+/-- Theorem 5: Edge partition conservation (`crossEdges + withinEdges = |E|`). -/
+theorem edgePartition_conserved (edges : List (Group × Group)) :
+    (partitionEdges edges).1 + (partitionEdges edges).2 = edges.length := by
+  induction edges with
+  | nil => rfl
+  | cons hd tl ih =>
+    rcases hd with ⟨g1, g2⟩
+    simp only [partitionEdges, List.length_cons]
+    cases h : edgeIsCross g1 g2 <;> simp <;> omega
+
+/-- Theorem 6a: Compartment partition conservation (`infected + susceptible = n`). -/
+theorem aggregateGroup_infected_partition (nodes : List NodeState) :
+    (aggregateGroup nodes).infected + (aggregateGroup nodes).susceptible =
+      (aggregateGroup nodes).n := by
+  induction nodes with
+  | nil => rfl
+  | cons hd tl ih =>
+    simp only [aggregateGroup]
+    cases hd.infected <;> simp <;> omega
+
+/-- Theorem 6b: Eligibility partition conservation (`initial + eligible = n`). -/
+theorem aggregateGroup_eligibility_partition (nodes : List NodeState) :
+    (aggregateGroup nodes).initial + (aggregateGroup nodes).eligible =
+      (aggregateGroup nodes).n := by
+  induction nodes with
+  | nil => rfl
+  | cons hd tl ih =>
+    simp only [aggregateGroup]
+    cases hd.initial <;> simp <;> omega
+
+/-- Theorem 7a: Cumulative new infections never exceed eligible population. -/
+theorem aggregateGroup_cumulative_le_eligible (nodes : List NodeState) :
+    (aggregateGroup nodes).cumulative ≤ (aggregateGroup nodes).eligible := by
+  induction nodes with
+  | nil => exact Nat.le_refl 0
+  | cons hd tl ih =>
+    simp only [aggregateGroup]
+    cases hd.initial <;> cases hd.infected <;> simp <;> omega
+
+/-- Theorem 7b: Isolated node count never exceeds group size. -/
+theorem aggregateGroup_isolated_le_n (nodes : List NodeState) :
+    (aggregateGroup nodes).isolated ≤ (aggregateGroup nodes).n := by
+  induction nodes with
+  | nil => exact Nat.le_refl 0
+  | cons hd tl ih =>
+    simp only [aggregateGroup]
+    cases h : (hd.degree == 0) <;> simp <;> omega
+
+/-- Theorem 7c: Node count matches list length. -/
+theorem aggregateGroup_n_eq_length (nodes : List NodeState) :
+    (aggregateGroup nodes).n = nodes.length := by
+  induction nodes with
+  | nil => rfl
+  | cons hd tl ih =>
+    simp only [aggregateGroup, List.length_cons]
+    omega
+
+/-- Theorem 8: When every initially infected node stays infected, `infected = initial + cumulative`. -/
+theorem aggregateGroup_infected_eq_initial_plus_cumulative
+    (nodes : List NodeState)
+    (hInit : ∀ node ∈ nodes, node.initial = true → node.infected = true) :
+    (aggregateGroup nodes).infected =
+      (aggregateGroup nodes).initial + (aggregateGroup nodes).cumulative := by
+  induction nodes with
+  | nil => rfl
+  | cons hd tl ih =>
+    have ih' := ih (fun node hmem => hInit node (List.mem_cons_of_mem hd hmem))
+    have hhd := hInit hd List.mem_cons_self
+    simp only [aggregateGroup]
+    cases hi : hd.initial <;> cases hf : hd.infected
+    · simp; omega
+    · simp; omega
+    · exfalso; exact Bool.false_ne_true (hf.symm.trans (hhd hi))
+    · simp; omega
+
+/-- Theorem 9: Prevalence is always ≥ cumulative rate (cross-multiplied exact `Nat` form).
+    For `0 ≤ init ≤ n`, `0 ≤ cum ≤ n - init`: `(init + cum) * (n - init) ≥ cum * n`. -/
+theorem prevalence_ge_cumulativeRate_exact (n init cum : Nat)
+    (hInit : init ≤ n) (hCum : cum ≤ n - init) :
+    cum * n ≤ (init + cum) * (n - init) := by
+  have h1 : (init + cum) * (n - init) = init * (n - init) + cum * (n - init) :=
+    Nat.add_mul init cum (n - init)
+  have h2 : cum * n = cum * init + cum * (n - init) := by
+    calc cum * n = cum * (init + (n - init)) := by rw [Nat.add_sub_cancel' hInit]
+      _ = cum * init + cum * (n - init) := Nat.mul_add cum init (n - init)
+  have h3 : cum * init ≤ init * (n - init) := by
+    rw [Nat.mul_comm init (n - init)]
+    exact Nat.mul_le_mul_right init hCum
+  omega
+
+/-- Theorem 10a: SI transition never increases node count (`n` invariant). -/
+theorem si_step_preserves_n (f : NodeState → Bool) (nodes : List NodeState) :
+    (aggregateGroup (applyInfections f nodes)).n = (aggregateGroup nodes).n := by
+  rw [aggregateGroup_n_eq_length, aggregateGroup_n_eq_length, applyInfections, List.length_map]
+
+/-- Theorem 10b: SI transition preserves initial count exactly. -/
+theorem si_step_preserves_initial (f : NodeState → Bool) (nodes : List NodeState) :
+    (aggregateGroup (applyInfections f nodes)).initial = (aggregateGroup nodes).initial := by
+  induction nodes with
+  | nil => rfl
+  | cons hd tl ih =>
+    unfold applyInfections at ih ⊢
+    simp only [List.map_cons, aggregateGroup]
+    cases hd.infected <;> cases f hd <;>
+      simp only [Bool.true_or, Bool.false_or, Bool.false_eq_true, ↓reduceIte] <;>
+      exact congrArg (· + _) ih
+
+/-- Theorem 10c: SI transition is monotone non-decreasing in infected count. -/
+theorem si_step_monotone_infected (f : NodeState → Bool) (nodes : List NodeState) :
+    (aggregateGroup nodes).infected ≤ (aggregateGroup (applyInfections f nodes)).infected := by
+  induction nodes with
+  | nil => exact Nat.le_refl 0
+  | cons hd tl ih =>
+    unfold applyInfections at ih ⊢
+    simp only [List.map_cons, aggregateGroup]
+    cases hinf : hd.infected <;> cases hf : f hd <;>
+      simp only [Bool.true_or, Bool.false_or, Bool.false_eq_true, ↓reduceIte, hinf] <;> omega
+
+/-- Theorem 10d: SI transition is monotone non-decreasing in cumulative new infections. -/
+theorem si_step_monotone_cumulative (f : NodeState → Bool) (nodes : List NodeState) :
+    (aggregateGroup nodes).cumulative ≤ (aggregateGroup (applyInfections f nodes)).cumulative := by
+  induction nodes with
+  | nil => exact Nat.le_refl 0
+  | cons hd tl ih =>
+    unfold applyInfections at ih ⊢
+    simp only [List.map_cons, aggregateGroup]
+    cases hinit : hd.initial <;> cases hinf : hd.infected <;> cases hf : f hd <;>
+      simp only [Bool.true_or, Bool.false_or, Bool.not_true, Bool.not_false,
+        Bool.true_and, Bool.false_and, Bool.false_eq_true, ↓reduceIte, hinit, hinf] <;> omega
+
+/-- Theorem 10e: Stub conservation implies `sumTarget` and `unmatched` share parity (`2 * |E|` is even). -/
+theorem stub_conservation_parity (sumTarget edges unmatched : Nat)
+    (h : sumTarget = 2 * edges + unmatched) :
+    sumTarget % 2 = unmatched % 2 := by
+  omega
+
+/-- Theorem 11: Non-finite guard unconditionally flags any non-finite value as a violation. -/
+theorem guardedExceeds_rejects_nonfinite (exceeds : Bool) :
+    guardedExceeds false exceeds = true := by
+  rfl
+
+/-! ## Concrete Behavioral Bug Witnesses -/
+
+/-- Buggy aggregation witness: omits initially infected nodes from `infected`. -/
+def aggregateGroupBuggyDropInitial : List NodeState → Nat
+  | [] => 0
+  | node :: rest =>
+    (if !node.initial && node.infected then 1 else 0) + aggregateGroupBuggyDropInitial rest
+
+/-- Sample 4-node cohort: 1 initial infected, 1 newly infected, 2 susceptible. -/
+def witnessCohort : List NodeState :=
+  [ { id := 0, group := .A, degreeTarget := 2, degree := 2, neighborIds := [1, 2]
+      infected := true, initial := true, infectedAt := some 0, infectiousNeighbors := 1
+      exposure := 0.5, risk := 0.0 }
+  , { id := 1, group := .A, degreeTarget := 2, degree := 2, neighborIds := [0, 3]
+      infected := true, initial := false, infectedAt := some 1, infectiousNeighbors := 1
+      exposure := 0.5, risk := 0.0 }
+  , { id := 2, group := .A, degreeTarget := 1, degree := 1, neighborIds := [0]
+      infected := false, initial := false, infectedAt := none, infectiousNeighbors := 1
+      exposure := 1.0, risk := 0.1 }
+  , { id := 3, group := .A, degreeTarget := 1, degree := 1, neighborIds := [1]
+      infected := false, initial := false, infectedAt := none, infectiousNeighbors := 1
+      exposure := 1.0, risk := 0.1 }
+  ]
+
+/-- Witness A: Correct and buggy aggregations diverge on `witnessCohort` (`2 ≠ 1`). -/
+theorem witness_dropInitial_diverges :
+    (aggregateGroup witnessCohort).infected = 2 ∧
+    aggregateGroupBuggyDropInitial witnessCohort = 1 ∧
+    (aggregateGroup witnessCohort).initial + (aggregateGroup witnessCohort).cumulative = 2 := by
+  decide
+
+/-- Witness B: One-sided parity check in `buildNetwork` passes Group A while forcing an odd
+    stub in Group B (`totalsA = 2000, totalsB = 501, crossCount = 100`). -/
+theorem witness_oneSidedParity_forces_unmatched_B :
+    oneSidedParityOk 2000 501 100 = true ∧
+    twoSidedParityOk 2000 501 100 = false ∧
+    (501 - 100) % 2 = 1 := by
+  decide
+
+/-- Witness C: Signed JS `Int32` initial `randomState` (`-1640801171` for seed `271828`)
+    normalizes to exact `UInt32` `2654166125` matching `initialRandomStateU32 271828`. -/
+theorem witness_signed_randomState_normalization :
+    normalizeUInt32 (-1640801171) = (2654166125 : UInt32) ∧
+    initialRandomStateU32 271828 = (2654166125 : UInt32) := by
+  decide
+
+/-- Witness D: Unguarded non-finite comparison (`false`) silently passes, whereas
+    `guardedExceeds` rejects it (`true`). -/
+theorem witness_nonfinite_guard_diverges :
+    guardedExceeds false false = true ∧
+    (false = true → False) := by
+  exact ⟨rfl, fun h => Bool.false_ne_true h⟩
+
+end PCNetworkAtlas.Core

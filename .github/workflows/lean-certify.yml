@@ -1,0 +1,55 @@
+name: Lean 4 Certifier (Advisory)
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lean-certify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lean-certify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Cache Lean toolchain and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.elan
+            certifier/.lake/build
+          key: lean-${{ runner.os }}-${{ hashFiles('certifier/lean-toolchain', 'certifier/*.lean', 'certifier/lakefile.toml') }}
+          restore-keys: |
+            lean-${{ runner.os }}-${{ hashFiles('certifier/lean-toolchain') }}-
+
+      - name: Install pinned Lean 4 toolchain via elan
+        shell: bash
+        run: |
+          export PATH="$HOME/.elan/bin:$PATH"
+          if ! command -v elan >/dev/null 2>&1; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          fi
+          TOOLCHAIN=$(tr -d '[:space:]' < certifier/lean-toolchain)
+          elan toolchain install "$TOOLCHAIN"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Build Lean 4 certifier from source
+        working-directory: certifier
+        run: lake build
+
+      - name: Run fresh preset certification, exact replay, and adversarial gates
+        run: node certifier/ci-verify.mjs

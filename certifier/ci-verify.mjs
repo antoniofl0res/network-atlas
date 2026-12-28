@@ -1,0 +1,288 @@
+// certifier/ci-verify.mjs
+// Cross-platform CI gate runner for Network Atlas + Lean 4 certifier.
+// Generates fresh preset scenarios, a repeated experiment, and a CSV directly
+// from ../src/model.js, then runs Gates 2-4, 6 (exit 2), 7 (exit 0), and 8 (exit 1).
+
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import {
+  PRESETS, MAX_STEPS, buildNetwork, stepOutbreak, getMetrics, meanField,
+} from '../src/model.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const BIN_NAME = process.platform === 'win32'
+  ? 'network-atlas-certifier.exe'
+  : 'network-atlas-certifier';
+const BIN = path.join(__dirname, '.lake', 'build', 'bin', BIN_NAME);
+
+if (!fs.existsSync(BIN)) {
+  console.error(`ERROR: certifier binary not found at '${BIN}'. Run 'cd certifier && lake build' first.`);
+  process.exit(2);
+}
+
+const TMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'network-atlas-ci-'));
+const KEEP_TMP = process.argv.includes('--keep-tmp');
+
+function runCert(args) {
+  const res = spawnSync(BIN, args, { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  return {
+    status: res.status ?? -1,
+    stdout: (res.stdout || '').trim(),
+    stderr: (res.stderr || '').trim(),
+  };
+}
+
+function assertGate(name, cond, detail) {
+  if (!cond) {
+    console.error(`FAIL [${name}]: ${detail}`);
+    return false;
+  }
+  console.log(`PASS [${name}]: ${detail}`);
+  return true;
+}
+
+function mean(values) {
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
+function quantile(sorted, q) {
+  const position = (sorted.length - 1) * q;
+  const base = Math.floor(position);
+  const rest = position - base;
+  return sorted[base + 1] !== undefined
+    ? sorted[base] + rest * (sorted[base + 1] - sorted[base])
+    : sorted[base];
+}
+
+function buildScenarioPayload(name, params, seed, steps) {
+  const network = buildNetwork(params, seed);
+  for (let i = 0; i < steps; i += 1) stepOutbreak(network);
+  const initialPrevalence = {};
+  for (const group of ['A', 'B']) {
+    const members = network.nodes.filter((node) => node.group === group);
+    initialPrevalence[group] = members.length
+      ? members.filter((node) => node.initial).length / members.length
+      : 0;
+  }
+  return {
+    network,
+    payload: {
+      format: 'network-atlas-scenario',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      scenario: { name, seed, parameters: { ...network.params }, maximumSteps: MAX_STEPS },
+      initialConditions: {
+        randomState: network.randomState,
+        infectedIds: network.nodes.filter((node) => node.initial).map((node) => node.id),
+        prevalence: initialPrevalence,
+      },
+      current: {
+        step: network.step,
+        randomState: network.random.getState(),
+        metrics: getMetrics(network),
+        meanField: meanField(network),
+        infectedIds: network.nodes.filter((node) => node.infected).map((node) => node.id),
+        unmatchedPairings: network.unmatched,
+      },
+      network: {
+        nodes: network.nodes.map((node) => ({
+          id: node.id,
+          group: node.group,
+          position: { ...node.position },
+          degreeTarget: node.degreeTarget,
+          degree: node.neighbors.length,
+          neighborIds: node.neighbors.map((neighbor) => neighbor.id),
+          infected: node.infected,
+          initial: node.initial,
+          infectedAt: node.infectedAt,
+          exposure: node.exposure,
+          infectiousNeighbors: node.infectiousNeighbors,
+          risk: node.risk,
+        })),
+        edges: network.edges.map((edge) => [edge.a.id, edge.b.id]),
+      },
+      history: network.history.map((point) => ({ ...point })),
+      view: null,
+    },
+  };
+}
+
+function buildExperimentPayload(name, params, baseSeed, runs, steps) {
+  const gaps = [];
+  const finalA = [];
+  const finalB = [];
+  const replicates = [];
+  for (let run = 0; run < runs; run += 1) {
+    const replicateSeed = (baseSeed + run * 9973) % 2147483647;
+    const network = buildNetwork(params, replicateSeed);
+    const initialInfectedIds = network.nodes.filter((node) => node.initial).map((node) => node.id);
+    for (let step = 0; step < steps; step += 1) stepOutbreak(network);
+    const finalMetrics = getMetrics(network);
+    gaps.push(finalMetrics.gap);
+    finalA.push(finalMetrics.A.cumulativeRate);
+    finalB.push(finalMetrics.B.cumulativeRate);
+    replicates.push({
+      replicate: run + 1,
+      seed: replicateSeed,
+      initialRandomState: network.randomState,
+      finalRandomState: network.random.getState(),
+      initialInfectedIds,
+      finalMetrics,
+      unmatchedPairings: network.unmatched,
+      history: network.history.map((point) => ({ ...point })),
+    });
+  }
+  const sorted = [...gaps].sort((a, b) => a - b);
+  return {
+    format: 'network-atlas-repeated-experiment',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    scenario: { name, baseSeed, parameters: { ...params } },
+    design: { replicates: runs, stepsPerReplicate: steps, seedIncrement: 9973 },
+    summary: {
+      meanGap: mean(gaps),
+      gapQuantile05: quantile(sorted, 0.05),
+      gapQuantile95: quantile(sorted, 0.95),
+      meanFinalA: mean(finalA),
+      meanFinalB: mean(finalB),
+      elapsedMilliseconds: 0,
+    },
+    replicates,
+  };
+}
+
+let allOk = true;
+const clone = (x) => JSON.parse(JSON.stringify(x));
+
+try {
+  // Gate 2: pinned toolchain
+  const pin = fs.readFileSync(path.join(__dirname, 'lean-toolchain'), 'utf8').trim();
+  allOk &= assertGate('G2_TOOLCHAIN_PIN', /^leanprover\/lean4:v\d+\.\d+\.\d+$/.test(pin), pin);
+
+  // Gate 3: zero external dependencies
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, 'lake-manifest.json'), 'utf8'));
+  const pkgCount = (manifest.packages || []).length;
+  allOk &= assertGate('G3_ZERO_DEPS', pkgCount === 0, `packages=${pkgCount}`);
+
+  // Gate 4: zero escape hatches across all *.lean files
+  const leanFiles = fs.readdirSync(__dirname).filter((f) => f.endsWith('.lean')).sort();
+  const bannedRe = /\b(sorry|admit|axiom|native_decide|unsafe|implemented_by|partial|opaque|set_option)\b|@\[extern\]/;
+  const hits = [];
+  for (const lf of leanFiles) {
+    fs.readFileSync(path.join(__dirname, lf), 'utf8').split(/\r?\n/).forEach((ln, idx) => {
+      const m = ln.match(bannedRe);
+      if (m) hits.push(`${lf}:${idx + 1}: ${m[0]}`);
+    });
+  }
+  allOk &= assertGate('G4_ZERO_ESCAPE_HATCHES', hits.length === 0, hits.length === 0 ? `0 hits in ${leanFiles.join(', ')}` : hits.join('; '));
+
+  // Gate 6: crash/parse error contract (exit 2)
+  console.log('\n--- Gate 6: Error / Parse Exit-Code Contract (expect exit 2) ---');
+  const badJson = path.join(TMP_DIR, 'bad.json');
+  fs.writeFileSync(badJson, '{bad json');
+  const crashCases = [
+    ['CLI_NO_ARGS', []],
+    ['MISSING_SCENARIO', ['certify-scenario', path.join(TMP_DIR, 'missing.json')]],
+    ['MISSING_REPLAY', ['certify-replay', path.join(TMP_DIR, 'missing.json')]],
+    ['MISSING_EXP_REPLAY', ['certify-experiment-replay', path.join(TMP_DIR, 'missing.json')]],
+    ['MALFORMED_JSON', ['certify-scenario', badJson]],
+  ];
+  for (const [name, args] of crashCases) {
+    const r = runCert(args);
+    allOk &= assertGate(`G6_${name}`, r.status === 2, `exit=${r.status}`);
+  }
+
+  // Gate 7: fresh preset scenarios + exact replay + repeated experiment + CSV (exit 0)
+  console.log('\n--- Gate 7: Fresh Preset Certifications & Exact Replay (expect exit 0) ---');
+  const seed = 271828;
+  let baseScenario = null;
+  let baseCsv = '';
+  for (const [presetKey, preset] of Object.entries(PRESETS)) {
+    const { label, ...params } = preset;
+    const { network, payload } = buildScenarioPayload(label, params, seed, 25);
+    const sp = path.join(TMP_DIR, `preset-${presetKey}.json`);
+    fs.writeFileSync(sp, JSON.stringify(payload));
+    const rId = runCert(['certify-scenario', sp]);
+    allOk &= assertGate(`G7_ID_${presetKey}`, rId.status === 0 && rId.stdout.startsWith('CERTIFIED: PASS'), `exit=${rId.status} ${rId.stdout.replace(/\n/g, ' | ')}`);
+    const rRep = runCert(['certify-replay', sp]);
+    allOk &= assertGate(`G7_REPLAY_${presetKey}`, rRep.status === 0 && rRep.stdout.startsWith('CERTIFIED: PASS'), `exit=${rRep.status} ${rRep.stdout.replace(/\n/g, ' | ')}`);
+    if (presetKey === 'mixing') {
+      baseScenario = payload;
+      const meta = Object.entries({ seed, ...params }).map(([k, v]) => `# ${k},${v}`).join('\n');
+      const rows = network.history.map((pt) => `${pt.t},${pt.A.toFixed(6)},${pt.B.toFixed(6)},${pt.infectedA.toFixed(6)},${pt.infectedB.toFixed(6)}`).join('\n');
+      baseCsv = `${meta}\nstep,new_infection_A,new_infection_B,total_infected_A,total_infected_B\n${rows}\n`;
+      const csvPath = path.join(TMP_DIR, 'preset-mixing.csv');
+      fs.writeFileSync(csvPath, baseCsv);
+      const rCsv = runCert(['certify-csv', csvPath]);
+      allOk &= assertGate('G7_CSV_mixing', rCsv.status === 0 && rCsv.stdout.startsWith('CERTIFIED: PASS'), `exit=${rCsv.status}`);
+    }
+  }
+
+  const { label: expLabel, ...expParams } = PRESETS.mixing;
+  const baseExp = buildExperimentPayload(expLabel, expParams, seed, 20, 20);
+  const expPath = path.join(TMP_DIR, 'preset-experiment.json');
+  fs.writeFileSync(expPath, JSON.stringify(baseExp));
+  const rExpId = runCert(['certify-experiment', expPath]);
+  allOk &= assertGate('G7_EXP_ID', rExpId.status === 0 && rExpId.stdout.startsWith('CERTIFIED: PASS'), `exit=${rExpId.status} ${rExpId.stdout.replace(/\n/g, ' | ')}`);
+  const rExpRep = runCert(['certify-experiment-replay', expPath]);
+  allOk &= assertGate('G7_EXP_REPLAY', rExpRep.status === 0 && rExpRep.stdout.startsWith('CERTIFIED: PASS'), `exit=${rExpRep.status} ${rExpRep.stdout.replace(/\n/g, ' | ')}`);
+
+  // Gate 8: adversarial injections (exit 1 + named violation)
+  console.log('\n--- Gate 8: Adversarial Bug Injections (expect exit 1 + named tag) ---');
+  function adv(name, cmd, file, content, tag) {
+    const fp = path.join(TMP_DIR, file);
+    fs.writeFileSync(fp, content);
+    const r = runCert([cmd, fp]);
+    const ok = r.status === 1 && r.stdout.includes(tag);
+    allOk &= assertGate(`G8_${name}`, ok, `exit=${r.status} tag=${tag} found=${r.stdout.includes(tag)}`);
+  }
+  const advJson = (name, cmd, obj, mutate, tag) => {
+    const c = clone(obj);
+    mutate(c);
+    adv(name, cmd, `${name}.json`, JSON.stringify(c), tag);
+  };
+
+  advJson('empty_scenario', 'certify-scenario', baseScenario, (d) => {
+    d.scenario.parameters.nA = 0; d.scenario.parameters.nB = 0;
+    d.network.nodes = []; d.network.edges = [];
+  }, '[EMPTY_INPUT]');
+  advJson('self_loop', 'certify-scenario', baseScenario, (d) => {
+    d.network.edges.push([0, 0]); d.network.nodes[0].neighborIds.push(0); d.network.nodes[0].degree += 1;
+  }, '[SELF_LOOP]');
+  advJson('stub_conservation', 'certify-scenario', baseScenario, (d) => {
+    d.current.unmatchedPairings += 1;
+  }, '[STUB_CONSERVATION_MISMATCH]');
+  advJson('risk_nan', 'certify-scenario', baseScenario, (d) => {
+    d.network.nodes[0].risk = 'NaN';
+  }, '[NON_FINITE_VALUE]');
+  adv('risk_inf_overflow', 'certify-scenario', 'risk_inf.json',
+    JSON.stringify(baseScenario).replace(`"risk":${baseScenario.network.nodes[0].risk}`, '"risk":1e309'),
+    '[NON_FINITE_VALUE]');
+  advJson('history_non_monotone', 'certify-scenario', baseScenario, (d) => {
+    const last = d.history[d.history.length - 1];
+    last.A = Math.max(0, last.A - 0.05);
+  }, '[HISTORY_NON_MONOTONE]');
+  advJson('replay_rng_flip', 'certify-replay', baseScenario, (d) => {
+    d.current.randomState = (d.current.randomState + 1) >>> 0;
+  }, '[REPLAY_RNG_STATE_MISMATCH]');
+  advJson('replay_edge_swap', 'certify-replay', baseScenario, (d) => {
+    const [a, b] = d.network.edges[0];
+    d.network.edges[0] = [a, (b + 1) % d.network.nodes.length];
+  }, '[REPLAY_EDGES_MISMATCH]');
+  advJson('exp_summary_nan', 'certify-experiment', baseExp, (d) => {
+    d.summary.gapQuantile95 = 'NaN';
+  }, '[NON_FINITE_VALUE]');
+  advJson('exp_replay_rng_flip', 'certify-experiment-replay', baseExp, (d) => {
+    d.replicates[0].finalRandomState = (d.replicates[0].finalRandomState + 1) >>> 0;
+  }, '[REPLAY_RNG_STATE_MISMATCH]');
+  const headerOnly = baseCsv.trim().split(/\r?\n/).filter((l) => l.startsWith('#') || l.startsWith('step,')).join('\n') + '\n';
+  adv('csv_header_only', 'certify-csv', 'header_only.csv', headerOnly, '[EMPTY_INPUT]');
+
+  console.log(`\nOVERALL: ${allOk ? 'ALL CI GATES PASSED' : 'SOME CI GATES FAILED'}`);
+  process.exitCode = allOk ? 0 : 1;
+} finally {
+  if (!KEEP_TMP) fs.rmSync(TMP_DIR, { recursive: true, force: true });
+}
