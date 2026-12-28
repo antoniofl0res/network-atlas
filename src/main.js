@@ -94,7 +94,8 @@ function initScene() {
       onCycle: cycleSelected,
       onToggle: toggleSelectedInfection,
       onStats: (stats) => {
-        $('renderStats').textContent = `${stats.nodes} nodes · ${stats.visualEdges} rendered ties · ${stats.calls} draw calls`;
+        const frontier = stats.frontierEnabled ? ` · ${stats.frontierEdges} frontier ties` : '';
+        $('renderStats').textContent = `${stats.nodes} nodes · ${stats.visualEdges} rendered ties${frontier} · ${stats.calls} draw calls`;
       },
     });
   } catch (error) {
@@ -160,6 +161,7 @@ function updateUI() {
   $('edgeRatio').textContent = `${m.withinEdges.toLocaleString()} within`;
   $('actualMixing').textContent = `${m.A.mixing.toFixed(2)} / ${m.B.mixing.toFixed(2)}`;
   $('degreeNote').textContent = `Target ~ Binomial(4k, 0.25). Realized mean: A ${m.A.avgDegree.toFixed(1)} / B ${m.B.avgDegree.toFixed(1)}. Isolated: A ${m.A.isolated} / B ${m.B.isolated}.`;
+  $('frontierNote').textContent = `${m.discordantEdges.toLocaleString()} live frontier ties: gold links join infectious and susceptible people.`;
   $('exposureA').textContent = percent(m.A.exposure);
   $('exposureB').textContent = percent(m.B.exposure);
   $('exposureBarA').style.width = `${Math.min(100, m.A.exposure * 100)}%`;
@@ -495,6 +497,7 @@ function downloadScenario() {
         crossGroupTies: $('displayCross').checked,
         transmissionGlow: $('displayGlow').checked,
         groupLabels: $('displayLabels').checked,
+        liveFrontier: $('displayFrontier').checked,
         autoRotate: $('displayRotate').checked,
       },
       selectedNodeId: state.selectedId,
@@ -632,8 +635,11 @@ $('openModelBtn').addEventListener('click', () => openDialog($('modelDialog')));
 $('openExperimentBtn').addEventListener('click', () => openDialog($('experimentDialog')));
 $('runExperimentBtn').addEventListener('click', runExperiment);
 $('speedSelect').addEventListener('change', schedulePlayback);
-for (const [id, key] of [['displayCross', 'cross'], ['displayGlow', 'glow'], ['displayLabels', 'labels'], ['displayRotate', 'autoRotate']]) {
-  $(id).addEventListener('change', (event) => state.scene?.setDisplay(key, event.target.checked));
+for (const [id, key] of [['displayCross', 'cross'], ['displayGlow', 'glow'], ['displayLabels', 'labels'], ['displayFrontier', 'frontier'], ['displayRotate', 'autoRotate']]) {
+  $(id).addEventListener('change', (event) => {
+    state.scene?.setDisplay(key, event.target.checked);
+    if (key === 'frontier') $('frontierLegend').classList.toggle('hidden', !event.target.checked);
+  });
 }
 document.querySelectorAll('.dialog-close').forEach((button) => button.addEventListener('click', () => closeDialog(button.closest('dialog'))));
 document.querySelectorAll('dialog').forEach((dialog) => {
@@ -655,5 +661,7 @@ window.__SIM_STATE__ = () => ({
   randomState: state.network.random.getState(),
   initialInfectedIds: state.network.nodes.filter((node) => node.initial).map((node) => node.id),
   metrics: getMetrics(state.network),
+  frontierEnabled: state.scene?.display.frontier ?? false,
+  renderedFrontierEdges: state.scene?.frontierCount ?? 0,
   playing: state.playing,
 });

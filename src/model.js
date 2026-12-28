@@ -331,11 +331,13 @@ export function getMetrics(network) {
     };
   }
   const crossEdges = network.edges.filter((edge) => edge.cross).length;
+  const discordantEdges = network.edges.filter((edge) => edge.a.infected !== edge.b.infected).length;
   return {
     ...result,
     step: network.step,
     crossEdges,
     withinEdges: network.edges.length - crossEdges,
+    discordantEdges,
     gap: result.A.cumulativeRate - result.B.cumulativeRate,
     eligibleA: network.nodes.filter((node) => node.group === 'A' && !node.initial).length,
     eligibleB: network.nodes.filter((node) => node.group === 'B' && !node.initial).length,

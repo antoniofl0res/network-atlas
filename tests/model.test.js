@@ -75,6 +75,18 @@ test('new cases become infectious only in the following synchronous step', () =>
   for (const node of network.nodes) assert.ok(node.infectedAt === null || node.infectedAt <= network.step);
 });
 
+test('discordant metric counts exactly the infectious–susceptible ties', () => {
+  const network = buildNetwork(PRESETS.mixing, 3456);
+  const expected = () => network.edges.filter((edge) => edge.a.infected !== edge.b.infected).length;
+  assert.ok(expected() > 0);
+  assert.equal(getMetrics(network).discordantEdges, expected());
+  stepOutbreak(network);
+  assert.equal(getMetrics(network).discordantEdges, expected());
+  resetOutbreak(network);
+  toggleInitialInfection(network, 0);
+  assert.equal(getMetrics(network).discordantEdges, expected());
+});
+
 test('reset restores the exact initial state and random sequence', () => {
   const network = buildNetwork(PRESETS.mixing, 9981);
   const initial = network.nodes.map((node) => node.infected);

@@ -113,10 +113,32 @@
         <details class="control-section">
           <summary>3D display <i data-lucide="chevron-down"></i></summary>
           <div class="control-section-body toggle-list">
-            <label class="toggle-row"><span>Cross-group ties</span><input id="displayCross" type="checkbox" checked><span class="toggle-track"></span></label>
-            <label class="toggle-row"><span>Infection glow</span><input id="displayGlow" type="checkbox" checked><span class="toggle-track"></span></label>
-            <label class="toggle-row"><span>Group labels</span><input id="displayLabels" type="checkbox" checked><span class="toggle-track"></span></label>
-            <label class="toggle-row"><span>Slow camera orbit</span><input id="displayRotate" type="checkbox"><span class="toggle-track"></span></label>
+            <div class="toggle-row">
+              <label class="toggle-label" for="displayCross">Cross-group ties</label>
+              <span class="info-tip toggle-info" id="crossInfo" tabindex="0" role="note" aria-label="About cross-group ties" aria-describedby="tipCross">?<span class="toggle-tooltip" id="tipCross" role="tooltip">Show or hide A–B connections in the 3D view. Display only: hidden ties still transmit infection.</span></span>
+              <input id="displayCross" type="checkbox" checked><span class="toggle-track"></span>
+            </div>
+            <div class="toggle-row">
+              <label class="toggle-label" for="displayGlow">Infection glow</label>
+              <span class="info-tip toggle-info" id="glowInfo" tabindex="0" role="note" aria-label="About infection glow" aria-describedby="tipGlow">?<span class="toggle-tooltip" id="tipGlow" role="tooltip">Add a soft halo to infectious people. This changes only the display, not the model.</span></span>
+              <input id="displayGlow" type="checkbox" checked><span class="toggle-track"></span>
+            </div>
+            <div class="toggle-row">
+              <label class="toggle-label" for="displayLabels">Group labels</label>
+              <span class="info-tip toggle-info" id="labelsInfo" tabindex="0" role="note" aria-label="About group labels" aria-describedby="tipLabels">?<span class="toggle-tooltip" id="tipLabels" role="tooltip">Show or hide the group names above the two 3D population clusters.</span></span>
+              <input id="displayLabels" type="checkbox" checked><span class="toggle-track"></span>
+            </div>
+            <div class="toggle-row">
+              <label class="toggle-label" for="displayFrontier">Live frontier</label>
+              <span class="info-tip toggle-info" id="frontierInfo" tabindex="0" role="note" aria-label="About live frontier" aria-describedby="tipFrontier">?<span class="toggle-tooltip" id="tipFrontier" role="tooltip">Dim inactive ties and highlight every infectious–susceptible link, showing where transmission can occur next.</span></span>
+              <input id="displayFrontier" type="checkbox"><span class="toggle-track"></span>
+            </div>
+            <div class="toggle-row">
+              <label class="toggle-label" for="displayRotate">Slow camera orbit</label>
+              <span class="info-tip toggle-info" id="rotateInfo" tabindex="0" role="note" aria-label="About slow camera orbit" aria-describedby="tipRotate">?<span class="toggle-tooltip" id="tipRotate" role="tooltip">Slowly rotate the camera around the network. This changes only your viewpoint.</span></span>
+              <input id="displayRotate" type="checkbox"><span class="toggle-track"></span>
+            </div>
+            <p class="feasibility" id="frontierNote">Gold links join infectious and susceptible people; turn on Live frontier to reveal them.</p>
           </div>
         </details>
 
@@ -148,6 +170,7 @@
               <span><span class="shape shape-square"></span> B</span>
               <span><span class="glow-dot"></span> Infectious</span>
               <span><span class="dashed-line"></span> Cross-group</span>
+              <span id="frontierLegend" class="hidden"><span class="frontier-line"></span> Live frontier</span>
             </div>
             <span class="render-stats" id="renderStats">Preparing 3D renderer</span>
           </div>

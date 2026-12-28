@@ -20,7 +20,9 @@ export class NetworkScene {
     this.selectedId = null;
     this.needsRender = true;
     this.reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    this.display = { cross: true, glow: true, labels: true, autoRotate: false };
+    this.display = { cross: true, glow: true, labels: true, autoRotate: false, frontier: false };
+    this.frontierLines = null;
+    this.frontierCount = 0;
     this.clock = new THREE.Clock();
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
@@ -151,6 +153,8 @@ export class NetworkScene {
     }
     this.nodeMeshes = [];
     this.edgeLines = [];
+    this.frontierLines = null;
+    this.frontierCount = 0;
   }
 
   setNetwork(network) {
@@ -217,13 +221,52 @@ export class NetworkScene {
       const lines = new THREE.LineSegments(geometry, material);
       if (type === 'cross') lines.computeLineDistances();
       lines.userData.type = type;
+      lines.userData.baseOpacity = material.opacity;
       this.dynamic.add(lines);
       this.edgeLines.push(lines);
     }
+
+    // Preallocate for the complete edge set, but draw only discordant pairs.
+    // Unlike the static web, this layer never subsamples away a frontier tie.
+    const frontierGeometry = new THREE.BufferGeometry();
+    const frontierPositions = new THREE.Float32BufferAttribute(new Float32Array(this.network.edges.length * 6), 3);
+    frontierPositions.setUsage(THREE.DynamicDrawUsage);
+    frontierGeometry.setAttribute('position', frontierPositions);
+    frontierGeometry.setDrawRange(0, 0);
+    this.frontierLines = new THREE.LineSegments(frontierGeometry, new THREE.LineBasicMaterial({
+      color: COLORS.glow,
+      transparent: true,
+      opacity: 0.82,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    }));
+    this.frontierLines.frustumCulled = false;
+    this.frontierLines.visible = false;
+    this.dynamic.add(this.frontierLines);
+  }
+
+  updateFrontier() {
+    if (!this.frontierLines || !this.network) return;
+    const positions = this.frontierLines.geometry.attributes.position;
+    let offset = 0;
+    this.frontierCount = 0;
+    for (const edge of this.network.edges) {
+      if (edge.a.infected === edge.b.infected) continue;
+      for (const node of [edge.a, edge.b]) {
+        positions.array[offset++] = node.position.x;
+        positions.array[offset++] = node.position.y;
+        positions.array[offset++] = node.position.z;
+      }
+      this.frontierCount += 1;
+    }
+    positions.needsUpdate = true;
+    this.frontierLines.geometry.setDrawRange(0, this.frontierCount * 2);
+    this.frontierLines.visible = this.display.frontier && this.frontierCount > 0;
   }
 
   updateNodes() {
     if (!this.network) return;
+    this.updateFrontier();
     const matrix = new THREE.Matrix4();
     const color = new THREE.Color();
     const scaleVector = new THREE.Vector3();
@@ -270,10 +313,17 @@ export class NetworkScene {
   }
 
   applyDisplay() {
-    for (const line of this.edgeLines) if (line.userData.type === 'cross') line.visible = this.display.cross;
+    for (const line of this.edgeLines) {
+      if (line.userData.type === 'cross') line.visible = this.display.cross;
+      line.material.opacity = this.display.frontier
+        ? (line.userData.type === 'cross' ? 0.045 : 0.025)
+        : line.userData.baseOpacity;
+    }
+    if (this.frontierLines) this.frontierLines.visible = this.display.frontier && this.frontierCount > 0;
     if (this.halos) this.halos.visible = this.display.glow;
     this.controls.autoRotate = this.display.autoRotate && !this.reducedMotion;
     this.labels.forEach((label) => { label.hidden = !this.display.labels; });
+    this.callbacks.onStats?.(this.getStats());
     this.needsRender = true;
   }
 
@@ -365,6 +415,8 @@ export class NetworkScene {
       triangles: this.renderer.info.render.triangles,
       nodes: this.network?.nodes.length || 0,
       visualEdges: this.edgeLines.reduce((sum, line) => sum + line.geometry.attributes.position.count / 2, 0),
+      frontierEnabled: this.display.frontier,
+      frontierEdges: this.frontierCount,
     };
   }
 

@@ -120,11 +120,44 @@ try {
   assert.equal((await state()).params.pA, 1);
   assert.equal(await page.locator('#valPA').textContent(), '100%');
   await page.locator('.control-section summary').filter({ hasText: '3D display' }).click();
+  await page.locator('#crossInfo').hover();
+  await page.locator('#tipCross').waitFor({ state: 'visible' });
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('tipCross')).opacity === '1');
+  assert.equal(await page.locator('#tipCross').isVisible(), true);
+  assert.ok((await page.locator('#tipCross').textContent()).includes('Display only'));
+  assert.equal(await page.locator('#displayCross').isChecked(), true);
+  await page.locator('.control-panel').screenshot({ path: path.join(outputDir, 'display-help.jpg'), type: 'jpeg', quality: 88 });
+  await page.locator('#frontierInfo').focus();
+  await page.locator('#tipFrontier').waitFor({ state: 'visible' });
+  assert.equal(await page.locator('#tipFrontier').isVisible(), true);
+  assert.ok((await page.locator('#tipFrontier').textContent()).includes('infectious–susceptible'));
+  assert.equal(await page.locator('#displayFrontier').isChecked(), false);
+  results.displayHelp = true;
   await page.locator('#displayCross').uncheck();
   await page.locator('#displayGlow').uncheck();
   await page.locator('#displayLabels').uncheck();
+  await page.locator('#displayFrontier').check();
+  assert.equal((await state()).frontierEnabled, true);
+  assert.ok((await state()).metrics.discordantEdges > 0);
+  assert.equal((await state()).renderedFrontierEdges, (await state()).metrics.discordantEdges);
+  assert.equal(await page.locator('#frontierLegend').isVisible(), true);
+  await page.locator('#stepBtn').click();
+  await waitStep(1);
+  assert.equal((await state()).renderedFrontierEdges, (await state()).metrics.discordantEdges);
+  await page.locator('.scene-card').screenshot({ path: path.join(outputDir, 'live-frontier.jpg'), type: 'jpeg', quality: 90 });
+  await page.locator('#resetBtn').click();
+  assert.equal((await state()).step, 0);
+  assert.equal((await state()).renderedFrontierEdges, (await state()).metrics.discordantEdges);
+  await page.locator('#sceneContainer canvas').focus();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  assert.equal((await state()).renderedFrontierEdges, (await state()).metrics.discordantEdges);
+  await page.locator('#displayFrontier').uncheck();
+  assert.equal((await state()).frontierEnabled, false);
+  assert.equal(await page.locator('#frontierLegend').isVisible(), false);
   await page.locator('#displayRotate').check();
   await page.locator('#displayRotate').uncheck();
+  results.liveFrontier = true;
   results.parameterAndDisplayControls = true;
 
   const maxStarted = Date.now();
@@ -200,6 +233,9 @@ try {
     assert.ok(scenario.network.nodes[edge[0]]);
     assert.ok(scenario.network.nodes[edge[1]]);
   }
+  const exportedFrontier = scenario.network.edges.filter(([a, b]) => scenario.network.nodes[a].infected !== scenario.network.nodes[b].infected).length;
+  assert.equal(exportedFrontier, scenario.current.metrics.discordantEdges);
+  assert.equal(scenario.view.display.liveFrontier, false);
   results.scenarioJsonExport = true;
 
   results.resources = await page.evaluate(() => {
@@ -210,6 +246,7 @@ try {
   for (const width of [1440, 1024, 768, 375]) {
     await page.setViewportSize({ width, height: width === 375 ? 812 : 1000 });
     await page.waitForTimeout(250);
+    await page.waitForFunction(() => document.documentElement.scrollWidth <= innerWidth, undefined, { timeout: 3000 });
     const dimensions = await page.evaluate(() => ({ width: innerWidth, scrollWidth: document.documentElement.scrollWidth }));
     if (dimensions.scrollWidth > dimensions.width) {
       const offenders = await page.evaluate(() => [...document.querySelectorAll('body *')].map((element) => {
@@ -232,6 +269,13 @@ try {
   await mobile.locator('#stepBtn').click();
   await mobile.waitForFunction(() => window.__SIM_STATE__().step === 1);
   results.mobileStepControl = true;
+  await mobile.locator('.control-section summary').filter({ hasText: '3D display' }).click();
+  await mobile.locator('#crossInfo').click();
+  await mobile.locator('#tipCross').waitFor({ state: 'visible' });
+  assert.equal(await mobile.locator('#tipCross').isVisible(), true);
+  assert.equal(await mobile.locator('#displayCross').isChecked(), true);
+  await mobile.locator('.control-panel').screenshot({ path: path.join(outputDir, 'mobile-display-help.jpg'), type: 'jpeg', quality: 88 });
+  results.mobileDisplayHelp = true;
   await mobile.close();
 
   assert.deepEqual(consoleErrors, [], `Console errors: ${consoleErrors.join('\n')}`);
