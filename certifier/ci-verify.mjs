@@ -220,15 +220,15 @@ try {
     allOk &= assertGate(`G7_ID_${presetKey}`, rId.status === 0 && rId.stdout.startsWith('CERTIFIED: PASS'), `exit=${rId.status} ${rId.stdout.replace(/\n/g, ' | ')}`);
     const rRep = runCert(['certify-replay', sp]);
     allOk &= assertGate(`G7_REPLAY_${presetKey}`, rRep.status === 0 && rRep.stdout.startsWith('CERTIFIED: PASS'), `exit=${rRep.status} ${rRep.stdout.replace(/\n/g, ' | ')}`);
-    if (presetKey === 'caregiverBridge') {
+    if (presetKey === 'equal') {
       baseScenario = payload;
       const meta = Object.entries({ seed, ...params }).map(([k, v]) => `# ${k},${v}`).join('\n');
       const rows = network.history.map((pt) => `${pt.t},${pt.A.toFixed(6)},${pt.B.toFixed(6)},${pt.infectedA.toFixed(6)},${pt.infectedB.toFixed(6)}`).join('\n');
       baseCsv = `${meta}\nstep,new_infection_A,new_infection_B,total_infected_A,total_infected_B\n${rows}\n`;
-      const csvPath = path.join(TMP_DIR, 'preset-caregiverBridge.csv');
+      const csvPath = path.join(TMP_DIR, 'preset-equal.csv');
       fs.writeFileSync(csvPath, baseCsv);
       const rCsv = runCert(['certify-csv', csvPath]);
-      allOk &= assertGate('G7_CSV_caregiverBridge', rCsv.status === 0 && rCsv.stdout.startsWith('CERTIFIED: PASS'), `exit=${rCsv.status}`);
+      allOk &= assertGate('G7_CSV_equal', rCsv.status === 0 && rCsv.stdout.startsWith('CERTIFIED: PASS'), `exit=${rCsv.status}`);
     }
   }
 
