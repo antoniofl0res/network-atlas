@@ -220,15 +220,15 @@ try {
     allOk &= assertGate(`G7_ID_${presetKey}`, rId.status === 0 && rId.stdout.startsWith('CERTIFIED: PASS'), `exit=${rId.status} ${rId.stdout.replace(/\n/g, ' | ')}`);
     const rRep = runCert(['certify-replay', sp]);
     allOk &= assertGate(`G7_REPLAY_${presetKey}`, rRep.status === 0 && rRep.stdout.startsWith('CERTIFIED: PASS'), `exit=${rRep.status} ${rRep.stdout.replace(/\n/g, ' | ')}`);
-    if (presetKey === 'mixing') {
+    if (presetKey === 'caregiverBridge') {
       baseScenario = payload;
       const meta = Object.entries({ seed, ...params }).map(([k, v]) => `# ${k},${v}`).join('\n');
       const rows = network.history.map((pt) => `${pt.t},${pt.A.toFixed(6)},${pt.B.toFixed(6)},${pt.infectedA.toFixed(6)},${pt.infectedB.toFixed(6)}`).join('\n');
       baseCsv = `${meta}\nstep,new_infection_A,new_infection_B,total_infected_A,total_infected_B\n${rows}\n`;
-      const csvPath = path.join(TMP_DIR, 'preset-mixing.csv');
+      const csvPath = path.join(TMP_DIR, 'preset-caregiverBridge.csv');
       fs.writeFileSync(csvPath, baseCsv);
       const rCsv = runCert(['certify-csv', csvPath]);
-      allOk &= assertGate('G7_CSV_mixing', rCsv.status === 0 && rCsv.stdout.startsWith('CERTIFIED: PASS'), `exit=${rCsv.status}`);
+      allOk &= assertGate('G7_CSV_caregiverBridge', rCsv.status === 0 && rCsv.stdout.startsWith('CERTIFIED: PASS'), `exit=${rCsv.status}`);
     }
   }
 
@@ -255,7 +255,7 @@ try {
   const v2Cases = [
     ['v2_in_random', { ...PRESETS.caregiverBridge, protectionBudget: 120, protectionRule: 'random', protectionDirection: 'in', recoveryRate: 0 }],
     ['v2_in_deg_sir', { ...PRESETS.caregiverBridge, protectionBudget: 120, protectionRule: 'highest-degree', protectionDirection: 'in', recoveryRate: 0.15 }],
-    ['v2_out_bridge_sir', { ...PRESETS.measlesPocket, protectionBudget: 100, protectionRule: 'bridge', protectionDirection: 'out', recoveryRate: 0.20 }],
+    ['v2_out_bridge_sir', { ...PRESETS.caregiverBridge, protectionBudget: 100, protectionRule: 'bridge', protectionDirection: 'out', recoveryRate: 0.20 }],
     ['v2_clamped_budget', { ...PRESETS.equal, nA: 20, nB: 20, protectionBudget: 500, protectionRule: 'bridge', protectionDirection: 'in', recoveryRate: 0.10 }],
   ];
   let sirScenario = null;
