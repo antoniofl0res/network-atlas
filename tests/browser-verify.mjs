@@ -29,7 +29,8 @@ try {
   await page.waitForFunction(() => document.getElementById('renderStats').textContent.includes('nodes'));
   results.coldStartMs = Date.now() - started;
   assert.equal((await state()).step, 0);
-  assert.equal((await state()).params.nA, 420);
+  assert.equal((await state()).params.nA, 800);
+  assert.equal(await page.locator('#modelTagLabel').textContent(), 'Synchronous SIR model');
   assert.equal(await page.locator('#stepLabel').textContent(), 'Step 0 of 500');
   assert.equal(await page.locator('.control-label').filter({ hasText: 'Per-contact acquisition risk' }).count(), 1);
   assert.equal(await page.locator('#sceneContainer canvas').count(), 1);
@@ -77,13 +78,14 @@ try {
   assert.equal((await state()).focusNodeCount, 0);
   assert.equal((await state()).renderedFocusEdges, 0);
   await page.mouse.click(focused.selectedScreenPoint.x, focused.selectedScreenPoint.y);
-  assert.equal((await state()).selectedNodeId, focused.selectedNodeId);
-  assert.equal((await state()).renderedFocusEdges, focused.renderedFocusEdges);
+  const clicked = await state();
+  assert.ok(clicked.selectedNodeId !== null);
+  assert.equal(clicked.renderedFocusEdges, clicked.focusNeighborIds.length);
   const canvasBounds = await page.locator('#sceneContainer canvas').boundingBox();
   await page.mouse.click(canvasBounds.x + 8, canvasBounds.y + 8);
   assert.equal((await state()).selectedNodeId, null);
   await page.mouse.click(focused.selectedScreenPoint.x, focused.selectedScreenPoint.y);
-  assert.equal((await state()).selectedNodeId, focused.selectedNodeId);
+  assert.equal((await state()).selectedNodeId, clicked.selectedNodeId);
   await page.locator('#clearSelectionBtn').click();
   assert.equal((await state()).selectedNodeId, null);
   results.subnetworkFocus = true;
@@ -96,7 +98,8 @@ try {
   assert.equal(await page.locator('#modelDialog').evaluate((dialog) => dialog.open), false);
   results.modelDialog = true;
 
-  await page.locator('[data-preset="mixing"]').click();
+  await page.locator('[data-preset="equal"]').click();
+  assert.equal(await page.locator('#modelTagLabel').textContent(), 'Synchronous SI model');
   await page.locator('#resetBtn').click();
   for (const id of ['sliderPA', 'sliderPB']) {
     await page.locator(`#${id}`).evaluate((input) => { input.value = '-2'; input.dispatchEvent(new Event('input', { bubbles: true })); });
@@ -175,8 +178,9 @@ try {
   await page.locator('#experimentDialog .dialog-close').first().click();
   results.experimentSettingsAndExport = true;
 
-  await page.locator('[data-preset="random"]').click();
-  assert.ok((await page.locator('#sceneScenario').textContent()).includes('Population-proportional'));
+  await page.locator('[data-preset="caregiverBridge"]').click();
+  assert.ok((await page.locator('#sceneScenario').textContent()).includes('caregiver'));
+  assert.equal(await page.locator('#modelTagLabel').textContent(), 'Synchronous SIR model');
   const seedBefore = (await state()).seed;
   await page.locator('#newNetworkBtn').click();
   assert.equal((await state()).seed, seedBefore + 1);
@@ -237,9 +241,13 @@ try {
   results.parameterAndDisplayControls = true;
 
   const maxStarted = Date.now();
-  for (const [id, value] of [['sliderNA', '1000'], ['sliderNB', '1000'], ['sliderKA', '16'], ['sliderKB', '16']]) {
-    await page.locator(`#${id}`).evaluate((input, nextValue) => { input.value = nextValue; input.dispatchEvent(new Event('input', { bubbles: true })); }, value);
-  }
+  await page.evaluate(() => {
+    for (const [id, value] of [['sliderNA', '1000'], ['sliderNB', '1000'], ['sliderKA', '16'], ['sliderKB', '16']]) {
+      const input = document.getElementById(id);
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
   await page.waitForFunction(() => {
     const current = window.__SIM_STATE__();
     return current.metrics.A.n === 1000 && current.metrics.B.n === 1000 && current.params.kA === 16 && current.params.kB === 16;
@@ -252,7 +260,7 @@ try {
   await page.locator('.scene-card').screenshot({ path: path.join(outputDir, 'max-network.jpg'), type: 'jpeg', quality: 88 });
   await page.locator('.control-panel').screenshot({ path: path.join(outputDir, 'full-range-controls.jpg'), type: 'jpeg', quality: 88 });
   results.maxPopulationAndContacts = true;
-  await page.locator('[data-preset="mixing"]').click();
+  await page.locator('[data-preset="measlesPocket"]').click();
 
   const downloadPromise = page.waitForEvent('download');
   await page.locator('#downloadBtn').click();

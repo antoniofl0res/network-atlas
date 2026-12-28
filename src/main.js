@@ -27,7 +27,7 @@ const $ = (id) => document.getElementById(id);
 const paramsKeys = ['nA', 'nB', 'sA', 'sB', 'cA', 'cB', 'kA', 'kB', 'pA', 'pB'];
 const allParamKeys = [...paramsKeys, 'protectionBudget', 'protectionRule', 'protectionDirection', 'recoveryRate'];
 const state = {
-  params: { ...PRESETS.mixing },
+  params: { ...PRESETS.measlesPocket },
   seed: 271828,
   network: null,
   scene: null,
@@ -140,6 +140,10 @@ function updateUI() {
   const p = state.network.params;
   const hasRec = (p.recoveryRate || 0) > 0;
   const hasProt = (p.protectionBudget || 0) > 0;
+  $('modelTagLabel').textContent = hasRec ? 'Synchronous SIR model' : 'Synchronous SI model';
+  $('footerModelNote').textContent = hasRec
+    ? 'Static network · SIR recovery · Independent transmission draws'
+    : 'Static network · No recovery · Independent transmission draws';
   $('metricA').textContent = percent(m.A.prevalence);
   $('metricB').textContent = percent(m.B.prevalence);
   $('metricACount').textContent = hasRec
@@ -740,7 +744,7 @@ initScene();
 rebuildNetwork();
 window.__APP_READY__ = true;
 window.__SIM_STATE__ = () => ({
-  params: state.params,
+  params: { ...state.network.params },
   seed: state.seed,
   step: state.network.step,
   randomState: state.network.random.getState(),
