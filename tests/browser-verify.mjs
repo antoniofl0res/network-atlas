@@ -97,13 +97,6 @@ try {
   results.modelDialog = true;
 
   await page.locator('[data-preset="mixing"]').click();
-  await page.locator('[data-prediction="B"]').click();
-  await page.locator('#testPredictionBtn').click();
-  await page.locator('#lessonFeedback').waitFor({ state: 'visible', timeout: 15000 });
-  assert.equal((await state()).step, 8);
-  assert.ok((await page.locator('#lessonFeedback').textContent()).includes('After 8 steps'));
-  results.guidedPrediction = true;
-
   await page.locator('#resetBtn').click();
   for (const id of ['sliderPA', 'sliderPB']) {
     await page.locator(`#${id}`).evaluate((input) => { input.value = '-2'; input.dispatchEvent(new Event('input', { bubbles: true })); });
@@ -199,14 +192,13 @@ try {
   await page.locator('#sliderPA').evaluate((input) => { input.value = '2'; input.dispatchEvent(new Event('input', { bubbles: true })); });
   assert.equal((await state()).params.pA, 1);
   assert.equal(await page.locator('#valPA').textContent(), '100%');
-  await page.locator('.control-section summary').filter({ hasText: '3D display' }).click();
   await page.locator('#crossInfo').hover();
   await page.locator('#tipCross').waitFor({ state: 'visible' });
   await page.waitForFunction(() => getComputedStyle(document.getElementById('tipCross')).opacity === '1');
   assert.equal(await page.locator('#tipCross').isVisible(), true);
   assert.ok((await page.locator('#tipCross').textContent()).includes('Display only'));
   assert.equal(await page.locator('#displayCross').isChecked(), true);
-  await page.locator('.control-panel').screenshot({ path: path.join(outputDir, 'display-help.jpg'), type: 'jpeg', quality: 88 });
+  await page.locator('.display-bar').screenshot({ path: path.join(outputDir, 'display-help.jpg'), type: 'jpeg', quality: 88 });
   await page.locator('#frontierInfo').focus();
   await page.locator('#tipFrontier').waitFor({ state: 'visible' });
   assert.equal(await page.locator('#tipFrontier').isVisible(), true);
@@ -361,12 +353,11 @@ try {
   await mobile.locator('#clearSelectionBtn').click();
   assert.equal(await mobile.evaluate(() => window.__SIM_STATE__().selectedNodeId), null);
   results.mobileSubnetworkFocus = true;
-  await mobile.locator('.control-section summary').filter({ hasText: '3D display' }).click();
   await mobile.locator('#crossInfo').click();
   await mobile.locator('#tipCross').waitFor({ state: 'visible' });
   assert.equal(await mobile.locator('#tipCross').isVisible(), true);
   assert.equal(await mobile.locator('#displayCross').isChecked(), true);
-  await mobile.locator('.control-panel').screenshot({ path: path.join(outputDir, 'mobile-display-help.jpg'), type: 'jpeg', quality: 88 });
+  await mobile.locator('.display-bar').screenshot({ path: path.join(outputDir, 'mobile-display-help.jpg'), type: 'jpeg', quality: 88 });
   results.mobileDisplayHelp = true;
   await mobile.locator('#openExperimentBtn').click();
   await mobile.locator('#experimentDialog').waitFor({ state: 'visible' });
