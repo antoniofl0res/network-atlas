@@ -143,38 +143,6 @@
           </div>
         </details>
 
-        <details class="control-section">
-          <summary>3D display <i data-lucide="chevron-down"></i></summary>
-          <div class="control-section-body toggle-list">
-            <div class="toggle-row">
-              <label class="toggle-label" for="displayCross">Cross-group ties</label>
-              <span class="info-tip toggle-info" id="crossInfo" tabindex="0" role="note" aria-label="About cross-group ties" aria-describedby="tipCross">?<span class="toggle-tooltip" id="tipCross" role="tooltip">Show or hide A–B connections in the 3D view. Display only: hidden ties still transmit infection.</span></span>
-              <input id="displayCross" type="checkbox" checked><span class="toggle-track"></span>
-            </div>
-            <div class="toggle-row">
-              <label class="toggle-label" for="displayGlow">Infection glow</label>
-              <span class="info-tip toggle-info" id="glowInfo" tabindex="0" role="note" aria-label="About infection glow" aria-describedby="tipGlow">?<span class="toggle-tooltip" id="tipGlow" role="tooltip">Add a soft halo to infectious people. This changes only the display, not the model.</span></span>
-              <input id="displayGlow" type="checkbox" checked><span class="toggle-track"></span>
-            </div>
-            <div class="toggle-row">
-              <label class="toggle-label" for="displayLabels">Group labels</label>
-              <span class="info-tip toggle-info" id="labelsInfo" tabindex="0" role="note" aria-label="About group labels" aria-describedby="tipLabels">?<span class="toggle-tooltip" id="tipLabels" role="tooltip">Show or hide the group names above the two 3D population clusters.</span></span>
-              <input id="displayLabels" type="checkbox" checked><span class="toggle-track"></span>
-            </div>
-            <div class="toggle-row">
-              <label class="toggle-label" for="displayFrontier">Live frontier</label>
-              <span class="info-tip toggle-info" id="frontierInfo" tabindex="0" role="note" aria-label="About live frontier" aria-describedby="tipFrontier">?<span class="toggle-tooltip" id="tipFrontier" role="tooltip">Dim inactive ties and highlight every infectious–susceptible link, showing where transmission can occur next.</span></span>
-              <input id="displayFrontier" type="checkbox"><span class="toggle-track"></span>
-            </div>
-            <div class="toggle-row">
-              <label class="toggle-label" for="displayRotate">Slow camera orbit</label>
-              <span class="info-tip toggle-info" id="rotateInfo" tabindex="0" role="note" aria-label="About slow camera orbit" aria-describedby="tipRotate">?<span class="toggle-tooltip" id="tipRotate" role="tooltip">Slowly rotate the camera around the network. This changes only your viewpoint.</span></span>
-              <input id="displayRotate" type="checkbox"><span class="toggle-track"></span>
-            </div>
-            <p class="feasibility" id="frontierNote">Gold links join infectious and susceptible people; turn on Live frontier to reveal them.</p>
-          </div>
-        </details>
-
         <div class="mean-field-note">
           <div><i data-lucide="sigma"></i><strong id="meanFieldTitle">Mean-field check</strong></div>
           <p id="meanFieldSubtitle">At t = 0, predicted infection chance:</p>
@@ -211,6 +179,40 @@
           </div>
         </div>
 
+        <div class="display-bar" role="region" aria-label="3D display controls">
+          <div class="display-bar-controls">
+            <span class="section-kicker display-bar-label">3D display</span>
+            <div class="display-toggle-list">
+              <div class="toggle-row">
+                <label class="toggle-label" for="displayCross">Cross-group ties</label>
+                <span class="info-tip toggle-info" id="crossInfo" tabindex="0" role="note" aria-label="About cross-group ties" aria-describedby="tipCross">?<span class="toggle-tooltip" id="tipCross" role="tooltip">Show or hide A–B connections in the 3D view. Display only: hidden ties still transmit infection.</span></span>
+                <input id="displayCross" type="checkbox" checked><span class="toggle-track"></span>
+              </div>
+              <div class="toggle-row">
+                <label class="toggle-label" for="displayGlow">Infection glow</label>
+                <span class="info-tip toggle-info" id="glowInfo" tabindex="0" role="note" aria-label="About infection glow" aria-describedby="tipGlow">?<span class="toggle-tooltip" id="tipGlow" role="tooltip">Add a soft halo to infectious people. This changes only the display, not the model.</span></span>
+                <input id="displayGlow" type="checkbox" checked><span class="toggle-track"></span>
+              </div>
+              <div class="toggle-row">
+                <label class="toggle-label" for="displayLabels">Group labels</label>
+                <span class="info-tip toggle-info" id="labelsInfo" tabindex="0" role="note" aria-label="About group labels" aria-describedby="tipLabels">?<span class="toggle-tooltip" id="tipLabels" role="tooltip">Show or hide the group names above the two 3D population clusters.</span></span>
+                <input id="displayLabels" type="checkbox" checked><span class="toggle-track"></span>
+              </div>
+              <div class="toggle-row">
+                <label class="toggle-label" for="displayFrontier">Live frontier</label>
+                <span class="info-tip toggle-info" id="frontierInfo" tabindex="0" role="note" aria-label="About live frontier" aria-describedby="tipFrontier">?<span class="toggle-tooltip" id="tipFrontier" role="tooltip">Dim inactive ties and highlight every infectious–susceptible link, showing where transmission can occur next.</span></span>
+                <input id="displayFrontier" type="checkbox"><span class="toggle-track"></span>
+              </div>
+              <div class="toggle-row">
+                <label class="toggle-label" for="displayRotate">Slow camera orbit</label>
+                <span class="info-tip toggle-info" id="rotateInfo" tabindex="0" role="note" aria-label="About slow camera orbit" aria-describedby="tipRotate">?<span class="toggle-tooltip" id="tipRotate" role="tooltip">Slowly rotate the camera around the network. This changes only your viewpoint.</span></span>
+                <input id="displayRotate" type="checkbox"><span class="toggle-track"></span>
+              </div>
+            </div>
+          </div>
+          <p class="feasibility display-bar-note" id="frontierNote">Gold links join infectious and susceptible people; turn on Live frontier to reveal them.</p>
+        </div>
+
         <div class="playback-card">
           <div class="playback-buttons">
             <button class="button button-primary" id="playBtn" type="button"><i data-lucide="play"></i><span>Play outbreak</span></button>
@@ -221,57 +223,32 @@
           <label class="speed-control" for="speedSelect">Speed<select id="speedSelect"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
         </div>
 
-        <article class="panel chart-card">
-          <div class="panel-heading compact">
-            <div><span class="section-kicker">Evidence over time</span><h2>New infections among the initially susceptible</h2></div>
-            <div class="chart-actions">
-              <button class="button button-quiet small" id="downloadScenarioBtn" type="button" title="Download the complete scenario at the current step as JSON"><i data-lucide="file-json"></i><span>Scenario</span></button>
-              <button class="button button-quiet small" id="downloadBtn" type="button" title="Download outbreak history as CSV"><i data-lucide="download"></i><span>CSV</span></button>
+        <div class="stage-lower-grid">
+          <article class="panel chart-card">
+            <div class="panel-heading compact">
+              <div><span class="section-kicker">Evidence over time</span><h2>New infections among the initially susceptible</h2></div>
+              <div class="chart-actions">
+                <button class="button button-quiet small" id="downloadScenarioBtn" type="button" title="Download the complete scenario at the current step as JSON"><i data-lucide="file-json"></i><span>Scenario</span></button>
+                <button class="button button-quiet small" id="downloadBtn" type="button" title="Download outbreak history as CSV"><i data-lucide="download"></i><span>CSV</span></button>
+              </div>
             </div>
-          </div>
-          <div class="chart-wrap"><canvas id="trajectoryChart" role="img" aria-label="Line chart of cumulative new infections over time for groups A and B"></canvas></div>
-          <details class="data-table-details"><summary>View chart data</summary><div class="table-scroll"><table><thead><tr><th>Step</th><th>Group A</th><th>Group B</th></tr></thead><tbody id="trajectoryTable"></tbody></table></div></details>
-        </article>
+            <div class="chart-wrap"><canvas id="trajectoryChart" role="img" aria-label="Line chart of cumulative new infections over time for groups A and B"></canvas></div>
+            <details class="data-table-details"><summary>View chart data</summary><div class="table-scroll"><table><thead><tr><th>Step</th><th>Group A</th><th>Group B</th></tr></thead><tbody id="trajectoryTable"></tbody></table></div></details>
+          </article>
+
+          <section class="panel person-card" aria-labelledby="personTitle">
+            <div class="panel-heading compact"><div><span class="section-kicker">Individual view</span><h2 id="personTitle">Selected person</h2></div><i data-lucide="user-round"></i></div>
+            <div id="personEmpty" class="person-empty"><i data-lucide="mouse-pointer-2"></i><p>Select a sphere or cube in the 3D network. You can also focus the scene and use the arrow keys.</p></div>
+            <div id="personDetails" class="person-details hidden">
+              <div class="person-id"><span id="personShape" class="shape shape-circle"></span><strong id="personName">Person A-1</strong><span id="personStatus">Susceptible</span></div>
+              <dl><div><dt>Contacts · actual / target</dt><dd id="personDegree">0 / 0</dd></div><div><dt>Infectious contacts</dt><dd id="personInfectious">0</dd></div><div><dt>Exposure</dt><dd id="personExposure">0%</dd></div><div><dt>Chance next step</dt><dd id="personRisk">0%</dd></div><div><dt>Protection</dt><dd id="personProtection">None</dd></div></dl>
+              <button class="button button-secondary full" id="toggleInfectionBtn" type="button"><i data-lucide="plus"></i><span>Toggle initial infection</span></button>
+              <small id="toggleHint">Available at t = 0. Reset the outbreak to edit initial infections.</small>
+              <button class="button button-secondary full" id="clearSelectionBtn" type="button"><i data-lucide="network"></i><span>Show full network</span></button>
+            </div>
+          </section>
+        </div>
       </section>
-
-      <aside class="learn-column">
-        <section class="panel lesson-card" aria-labelledby="lessonTitle">
-          <div class="lesson-top"><span class="section-kicker">Guided investigation</span><div class="lesson-tabs" role="group" aria-label="Investigation selection"><button class="active" data-lesson="0" type="button" aria-label="Investigation 1">1</button><button data-lesson="1" type="button" aria-label="Investigation 2">2</button><button data-lesson="2" type="button" aria-label="Investigation 3">3</button></div></div>
-          <h2 id="lessonTitle">Does where an outbreak starts matter?</h2>
-          <p id="lessonDescription">Both groups have the same mean contact target and per-contact transmission chance. Individual target degrees vary; starting prevalence and mixing patterns also differ.</p>
-          <div class="prediction-box" id="predictionBox">
-            <strong id="predictionQuestion">After 8 steps, which group will have more new infections?</strong>
-            <div class="prediction-options" role="group" aria-label="Your prediction">
-              <button type="button" data-prediction="A">Group A</button><button type="button" data-prediction="B">Group B</button><button type="button" data-prediction="similar">About equal</button>
-            </div>
-            <button class="button button-lesson" id="testPredictionBtn" type="button" disabled><i data-lucide="play"></i><span>Test my prediction</span></button>
-          </div>
-          <div class="lesson-feedback hidden" id="lessonFeedback" tabindex="-1" aria-live="polite"></div>
-          <div class="lesson-prompt"><i data-lucide="lightbulb"></i><p id="lessonPrompt"><strong>Try next:</strong> move Group A’s same-group ties toward random mixing. What changes, and what stays fixed?</p></div>
-        </section>
-
-        <section class="panel insight-card" aria-labelledby="insightTitle">
-          <div class="panel-heading compact"><div><span class="section-kicker">Read the evidence</span><h2 id="insightTitle">What the numbers say</h2></div><i data-lucide="scan-eye"></i></div>
-          <p id="dynamicInsight">Run one step to compare exposure, individual risk, and the group-level outcome.</p>
-          <div class="exposure-bars">
-            <div><span>Infectious contacts · A</span><strong id="exposureA">0%</strong><div><span id="exposureBarA"></span></div></div>
-            <div><span>Infectious contacts · B</span><strong id="exposureB">0%</strong><div><span id="exposureBarB"></span></div></div>
-          </div>
-          <p class="causal-note"><strong>Careful:</strong> a group difference is not, by itself, evidence of different inherent susceptibility.</p>
-        </section>
-
-        <section class="panel person-card" aria-labelledby="personTitle">
-          <div class="panel-heading compact"><div><span class="section-kicker">Individual view</span><h2 id="personTitle">Selected person</h2></div><i data-lucide="user-round"></i></div>
-          <div id="personEmpty" class="person-empty"><i data-lucide="mouse-pointer-2"></i><p>Select a sphere or cube in the 3D network. You can also focus the scene and use the arrow keys.</p></div>
-          <div id="personDetails" class="person-details hidden">
-            <div class="person-id"><span id="personShape" class="shape shape-circle"></span><strong id="personName">Person A-1</strong><span id="personStatus">Susceptible</span></div>
-            <dl><div><dt>Contacts · actual / target</dt><dd id="personDegree">0 / 0</dd></div><div><dt>Infectious contacts</dt><dd id="personInfectious">0</dd></div><div><dt>Exposure</dt><dd id="personExposure">0%</dd></div><div><dt>Chance next step</dt><dd id="personRisk">0%</dd></div><div><dt>Protection</dt><dd id="personProtection">None</dd></div></dl>
-            <button class="button button-secondary full" id="toggleInfectionBtn" type="button"><i data-lucide="plus"></i><span>Toggle initial infection</span></button>
-            <small id="toggleHint">Available at t = 0. Reset the outbreak to edit initial infections.</small>
-            <button class="button button-secondary full" id="clearSelectionBtn" type="button"><i data-lucide="network"></i><span>Show full network</span></button>
-          </div>
-        </section>
-      </aside>
     </div>
   </main>
 

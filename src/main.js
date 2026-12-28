@@ -7,7 +7,7 @@ import { Chart, registerables } from 'chart.js';
 import {
   createIcons, Waypoints, FlaskConical, BookOpen, RefreshCw, ChevronDown, Sigma,
   Scan, CircleHelp, MousePointer2, Play, Pause, StepForward, RotateCcw, Download,
-  Lightbulb, ScanEye, UserRound, Plus, X, BarChart3, FileJson,
+  UserRound, Plus, X, BarChart3, FileJson,
 } from 'lucide';
 import {
   PRESETS, MAX_STEPS, buildNetwork, stepOutbreak, resetOutbreak, toggleInitialInfection,
@@ -19,7 +19,7 @@ import { NetworkScene } from './scene.js';
 Chart.register(...registerables);
 Chart.defaults.font.family = "'Manrope Variable', sans-serif";
 Chart.defaults.color = '#5b716d';
-const icons = { Waypoints, FlaskConical, BookOpen, RefreshCw, ChevronDown, Sigma, Scan, CircleHelp, MousePointer2, Play, Pause, StepForward, RotateCcw, Download, Lightbulb, ScanEye, UserRound, Plus, X, BarChart3, FileJson };
+const icons = { Waypoints, FlaskConical, BookOpen, RefreshCw, ChevronDown, Sigma, Scan, CircleHelp, MousePointer2, Play, Pause, StepForward, RotateCcw, Download, UserRound, Plus, X, BarChart3, FileJson };
 const refreshIcons = () => createIcons({ icons, attrs: { 'stroke-width': 1.8, 'aria-hidden': 'true' } });
 refreshIcons();
 
@@ -34,39 +34,12 @@ const state = {
   selectedId: null,
   playing: false,
   playTimer: null,
-  targetStep: null,
   rebuildTimer: null,
-  prediction: null,
-  lesson: 0,
   worker: null,
   replicateChart: null,
   lastExperimentResult: null,
 };
 delete state.params.label;
-
-const lessons = [
-  {
-    preset: 'mixing',
-    title: 'Does where an outbreak starts matter?',
-    description: 'Both groups have the same mean contact target and per-contact transmission chance. Individual target degrees vary; starting prevalence and mixing patterns also differ.',
-    question: 'After 8 steps, which group will have more new infections?',
-    prompt: '<strong>Try next:</strong> move Group A’s same-group ties toward random mixing. What changes, and what stays fixed?',
-  },
-  {
-    preset: 'unequal',
-    title: 'Contacts or transmission: which matters more?',
-    description: 'Group B has a higher mean contact target and per-contact transmission chance. Individual target degrees vary in both groups; separate these mechanisms before explaining any outcome gap.',
-    question: 'With different k and p, which group will have more new infections?',
-    prompt: '<strong>Try next:</strong> make p equal while leaving k unequal. Then reverse the experiment. Isolate one mechanism at a time.',
-  },
-  {
-    preset: 'equal',
-    title: 'Should equal parameters produce equal curves?',
-    description: 'The initial prevalence, contact targets, and transmission chances are equal. The finite network and every transmission draw are still random.',
-    question: 'With equal infection parameters, what do you expect after 8 steps?',
-    prompt: '<strong>Try next:</strong> use Repeat experiment. Look at the distribution of gaps rather than treating one run as the whole story.',
-  },
-];
 
 const trajectoryChart = new Chart($('trajectoryChart'), {
   type: 'line',
@@ -110,7 +83,6 @@ function initScene() {
 
 function rebuildNetwork({ notify = false } = {}) {
   stopPlayback();
-  clearPredictionResult();
   state.network = buildNetwork(state.params, state.seed);
   state.selectedId = null;
   if (state.scene) {
@@ -197,33 +169,13 @@ function updateUI() {
   $('actualMixing').textContent = `${m.A.mixing.toFixed(2)} / ${m.B.mixing.toFixed(2)}`;
   $('degreeNote').textContent = `Target ~ Binomial(4k, 0.25). Realized mean: A ${m.A.avgDegree.toFixed(1)} / B ${m.B.avgDegree.toFixed(1)}. Isolated: A ${m.A.isolated} / B ${m.B.isolated}.`;
   $('frontierNote').textContent = `${m.discordantEdges.toLocaleString()} live frontier ties: gold links join infectious and susceptible people.`;
-  $('exposureA').textContent = percent(m.A.exposure);
-  $('exposureB').textContent = percent(m.B.exposure);
-  $('exposureBarA').style.width = `${Math.min(100, m.A.exposure * 100)}%`;
-  $('exposureBarB').style.width = `${Math.min(100, m.B.exposure * 100)}%`;
   $('theoryA').textContent = formatProbability(theory.riskA);
   $('theoryB').textContent = formatProbability(theory.riskB);
   $('stepLabel').textContent = `Step ${m.step} of ${MAX_STEPS}`;
   $('stepProgress').style.width = `${(m.step / MAX_STEPS) * 100}%`;
   $('stepBtn').disabled = m.step >= MAX_STEPS;
-  updateInsight(m);
   updateTrajectory();
   updatePersonPanel();
-}
-
-function updateInsight(m) {
-  let text;
-  if (m.step === 0) {
-    text = `At the outset, ${percent(m.A.exposure)} of Group A’s contacts and ${percent(m.B.exposure)} of Group B’s contacts are infectious. Exposure is a network position, not an inherent trait.`;
-  } else if (Math.abs(m.gap) < 0.03) {
-    text = `The cumulative curves are close so far. A single run can still differ under equal parameters; repeated runs show how stable that similarity is.`;
-  } else {
-    const higher = m.gap > 0 ? 'A' : 'B';
-    const exposureA = m.A.exposure;
-    const exposureB = m.B.exposure;
-    text = `Group ${higher} currently has more new infections. Compare the exposure pattern (${percent(exposureA)} versus ${percent(exposureB)}) and per-contact p before offering an explanation.`;
-  }
-  $('dynamicInsight').textContent = text;
 }
 
 function updateTrajectory() {
@@ -295,7 +247,6 @@ function toggleSelectedInfection() {
   }
   toggleInitialInfection(state.network, node.id);
   state.scene?.updateNodes();
-  clearPredictionResult();
   updateUI();
 }
 
@@ -322,11 +273,6 @@ function doStep() {
   state.scene?.updateNodes();
   state.scene?.animateTransmission(transmissions);
   updateUI();
-  if (state.targetStep !== null && state.network.step >= state.targetStep) {
-    stopPlayback();
-    showPredictionResult();
-    return;
-  }
   if (!state.network.nodes.some((node) => (!node.infected && !node.recovered && node.risk > 0) || ((state.network.params.recoveryRate || 0) > 0 && node.infected))) {
     stopPlayback();
     showToast('No remaining active transmissions or recoveries.');
@@ -345,14 +291,13 @@ function schedulePlayback() {
   }, 760 / speed);
 }
 
-function startPlayback(targetStep = null) {
+function startPlayback() {
   if (!state.network) return;
   if (state.network.step >= MAX_STEPS) {
     resetOutbreak(state.network);
     state.scene?.updateNodes();
     updateUI();
   }
-  state.targetStep = targetStep;
   state.playing = true;
   updatePlayButton();
   schedulePlayback();
@@ -360,7 +305,6 @@ function startPlayback(targetStep = null) {
 
 function stopPlayback() {
   state.playing = false;
-  state.targetStep = null;
   clearTimeout(state.playTimer);
   state.playTimer = null;
   updatePlayButton();
@@ -376,74 +320,23 @@ function resetSimulation() {
   stopPlayback();
   resetOutbreak(state.network);
   state.scene?.updateNodes();
-  clearPredictionResult();
   updateUI();
   showToast('Outbreak reset; network and initial infections preserved.');
 }
 
-function clearPredictionResult() {
-  state.prediction = null;
-  document.querySelectorAll('[data-prediction]').forEach((button) => button.classList.remove('selected'));
-  $('testPredictionBtn').disabled = true;
-  $('lessonFeedback').classList.add('hidden');
-  $('predictionBox').classList.remove('hidden');
-}
-
-function testPrediction() {
-  if (!state.prediction) return;
-  stopPlayback();
-  resetOutbreak(state.network);
-  state.scene?.updateNodes();
-  updateUI();
-  $('lessonFeedback').classList.add('hidden');
-  startPlayback(8);
-}
-
-function showPredictionResult() {
-  const m = getMetrics(state.network);
-  const actual = Math.abs(m.gap) < 0.03 ? 'similar' : m.gap > 0 ? 'A' : 'B';
-  const matched = actual === state.prediction;
-  const label = actual === 'similar' ? 'the groups are about equal in this run' : `Group ${actual} has more new infections in this run`;
-  const explanation = state.lesson === 0
-    ? 'Starting prevalence and contact patterns changed exposure even though k and p began equal.'
-    : state.lesson === 1
-      ? 'Contact count changes the number of opportunities; p changes the chance per opportunity. Both influence the result.'
-      : 'Equal parameters define equal conditions, not identical random outcomes. Replication is needed to judge the typical pattern.';
-  $('lessonFeedback').innerHTML = `<strong>${matched ? 'Your prediction matched this run.' : 'This run challenged your prediction.'}</strong> After 8 steps, ${label}. ${explanation}`;
-  $('lessonFeedback').classList.remove('hidden');
-  $('lessonFeedback').focus({ preventScroll: true });
-}
-
-function applyPreset(name, { preserveLesson = false } = {}) {
+function applyPreset(name) {
   const preset = PRESETS[name];
   if (!preset) return;
   stopPlayback();
   for (const key of allParamKeys) state.params[key] = preset[key];
   document.querySelectorAll('[data-preset]').forEach((button) => button.classList.toggle('active', button.dataset.preset === name));
   $('sceneScenario').textContent = preset.label;
-  if (!preserveLesson) {
-    const lessonIndex = lessons.findIndex((lesson) => lesson.preset === name);
-    if (lessonIndex >= 0) setLesson(lessonIndex, false);
-  }
   rebuildNetwork();
-}
-
-function setLesson(index, applyScenario = true) {
-  state.lesson = index;
-  const lesson = lessons[index];
-  document.querySelectorAll('[data-lesson]').forEach((button) => button.classList.toggle('active', Number(button.dataset.lesson) === index));
-  $('lessonTitle').textContent = lesson.title;
-  $('lessonDescription').textContent = lesson.description;
-  $('predictionQuestion').textContent = lesson.question;
-  $('lessonPrompt').innerHTML = lesson.prompt;
-  clearPredictionResult();
-  if (applyScenario) applyPreset(lesson.preset, { preserveLesson: true });
 }
 
 function markCustom() {
   document.querySelectorAll('[data-preset]').forEach((button) => button.classList.remove('active'));
   $('sceneScenario').textContent = 'Custom investigation';
-  clearPredictionResult();
 }
 
 function inputIsLogProbability(key) {
@@ -784,14 +677,6 @@ $('sliderRecoveryRate').addEventListener('input', (event) => {
   state.rebuildTimer = setTimeout(() => rebuildNetwork(), 130);
 });
 document.querySelectorAll('[data-preset]').forEach((button) => button.addEventListener('click', () => applyPreset(button.dataset.preset)));
-document.querySelectorAll('[data-lesson]').forEach((button) => button.addEventListener('click', () => setLesson(Number(button.dataset.lesson))));
-document.querySelectorAll('[data-prediction]').forEach((button) => button.addEventListener('click', () => {
-  state.prediction = button.dataset.prediction;
-  document.querySelectorAll('[data-prediction]').forEach((option) => option.classList.toggle('selected', option === button));
-  $('testPredictionBtn').disabled = false;
-  $('lessonFeedback').classList.add('hidden');
-}));
-$('testPredictionBtn').addEventListener('click', testPrediction);
 $('playBtn').addEventListener('click', () => state.playing ? stopPlayback() : startPlayback());
 $('stepBtn').addEventListener('click', () => { stopPlayback(); doStep(); });
 $('resetBtn').addEventListener('click', resetSimulation);
