@@ -71,7 +71,7 @@ function buildScenarioPayload(name, params, seed, steps) {
     network,
     payload: {
       format: 'network-atlas-scenario',
-      version: 2,
+      version: 3,
       exportedAt: new Date().toISOString(),
       scenario: { name, seed, parameters: { ...network.params }, maximumSteps: MAX_STEPS },
       initialConditions: {
@@ -87,6 +87,7 @@ function buildScenarioPayload(name, params, seed, steps) {
         meanField: meanField(network),
         infectedIds: network.nodes.filter((node) => node.infected).map((node) => node.id),
         recoveredIds: network.nodes.filter((node) => node.recovered).map((node) => node.id),
+        infectionEvents: network.infectionEvents.map((ev) => ({ ...ev })),
         unmatchedPairings: network.unmatched,
       },
       network: {
@@ -137,6 +138,9 @@ function buildExperimentPayload(name, params, baseSeed, runs, steps) {
       finalRandomState: network.random.getState(),
       initialInfectedIds,
       protectedIds: network.nodes.filter((node) => node.protected).map((node) => node.id),
+      finalInfectedIds: network.nodes.filter((node) => node.infected).map((node) => node.id),
+      finalRecoveredIds: network.nodes.filter((node) => node.recovered).map((node) => node.id),
+      infectionEvents: network.infectionEvents.map((ev) => ({ ...ev })),
       finalMetrics,
       unmatchedPairings: network.unmatched,
       history: network.history.map((point) => ({ ...point })),
@@ -145,7 +149,7 @@ function buildExperimentPayload(name, params, baseSeed, runs, steps) {
   const sorted = [...gaps].sort((a, b) => a - b);
   return {
     format: 'network-atlas-repeated-experiment',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     scenario: { name, baseSeed, parameters: { ...params } },
     design: { replicates: runs, stepsPerReplicate: steps, seedIncrement: 9973 },
@@ -337,6 +341,15 @@ try {
   advJson('v2_replay_prot_mismatch', 'certify-replay', sirScenario, (d) => {
     d.network.nodes[0].protected = !d.network.nodes[0].protected;
   }, '[REPLAY_PROTECTED_MISMATCH]');
+  advJson('v3_event_source_corrupt', 'certify-replay', sirScenario, (d) => {
+    d.current.infectionEvents[0].sourceId = (d.current.infectionEvents[0].sourceId + 1) % d.network.nodes.length;
+  }, '[REPLAY_INFECTION_EVENTS_MISMATCH]');
+  advJson('v3_event_not_edge', 'certify-scenario', sirScenario, (d) => {
+    const ev = d.current.infectionEvents[0];
+    const nbs = new Set(d.network.nodes[ev.nodeId].neighborIds);
+    const nonNb = d.network.nodes.find((n) => n.id !== ev.nodeId && !nbs.has(n.id));
+    ev.sourceId = nonNb.id;
+  }, '[INFECTION_EVENT_NOT_EDGE]');
 
   console.log(`\nOVERALL: ${allOk ? 'ALL CI GATES PASSED' : 'SOME CI GATES FAILED'}`);
   process.exitCode = allOk ? 0 : 1;

@@ -13,7 +13,7 @@ Zero-dependency Lean 4 verification engine for Network Atlas (`src/model.js`).
 | `NetworkAtlasCore.lean` | Data model, SI/SIR conservation laws, Protection & monotonicity theorems (25 universal + 4 behavioral witnesses) |
 | `NetworkAtlasReplay.lean` | Pure Lean 4 replay of `mulberry32`, `binomialDegree`, `shuffle`, `buildNetwork`, `allocateProtection`, and SI/SIR `stepOutbreak` |
 | `JsonLite.lean` | Fuel-bounded RFC 8259 JSON parser preserving exact decimal lexemes |
-| `NetworkAtlasCertifier.lean` | CLI binary supporting both `version: 1` and `version: 2` (`certify-scenario`, `certify-experiment`, `certify-csv`, `certify-replay`, `certify-experiment-replay`) |
+| `NetworkAtlasCertifier.lean` | CLI binary supporting `version: 1`, `2`, and `3` (`certify-scenario`, `certify-experiment`, `certify-csv`, `certify-replay`, `certify-experiment-replay`) |
 | `ci-verify.mjs` | Cross-platform CI runner: generates fresh preset, boundary (`1000 vs 10`), and v2 Protection/SIR exports from `../src/model.js` and runs Gates 2–8 |
 
 ## Scope note

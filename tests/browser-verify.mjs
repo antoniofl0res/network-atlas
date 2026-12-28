@@ -149,7 +149,7 @@ try {
   assert.equal(experimentDownload.suggestedFilename(), `network-atlas-experiment-seed-${experimentState.seed}-3r-5s.json`);
   const experiment = JSON.parse(await readFile(await experimentDownload.path(), 'utf8'));
   assert.equal(experiment.format, 'network-atlas-repeated-experiment');
-  assert.equal(experiment.version, 2);
+  assert.equal(experiment.version, 3);
   assert.ok(!Number.isNaN(Date.parse(experiment.exportedAt)));
   assert.deepEqual(experiment.scenario.parameters, experimentState.params);
   assert.equal(experiment.scenario.baseSeed, experimentState.seed);
@@ -269,7 +269,7 @@ try {
   assert.equal(scenarioDownload.suggestedFilename(), `network-atlas-scenario-seed-${current.seed}-step-2.json`);
   const scenario = JSON.parse(await readFile(await scenarioDownload.path(), 'utf8'));
   assert.equal(scenario.format, 'network-atlas-scenario');
-  assert.equal(scenario.version, 2);
+  assert.equal(scenario.version, 3);
   assert.ok(!Number.isNaN(Date.parse(scenario.exportedAt)));
   assert.equal(scenario.scenario.seed, current.seed);
   assert.equal(scenario.scenario.maximumSteps, 500);

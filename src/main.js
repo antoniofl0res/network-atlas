@@ -514,7 +514,7 @@ function downloadScenario() {
   }
   const scenario = {
     format: 'network-atlas-scenario',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     scenario: {
       name: $('sceneScenario').textContent,
@@ -535,6 +535,7 @@ function downloadScenario() {
       meanField: meanField(network),
       infectedIds: network.nodes.filter((node) => node.infected).map((node) => node.id),
       recoveredIds: network.nodes.filter((node) => node.recovered).map((node) => node.id),
+      infectionEvents: network.infectionEvents.map((ev) => ({ ...ev })),
       unmatchedPairings: network.unmatched,
     },
     network: {
@@ -729,7 +730,7 @@ function downloadExperimentJSON() {
   const sorted = [...result.gaps].sort((a, b) => a - b);
   const payload = {
     format: 'network-atlas-repeated-experiment',
-    version: 2,
+    version: 3,
     exportedAt: new Date().toISOString(),
     scenario: {
       name: $('sceneScenario').textContent,

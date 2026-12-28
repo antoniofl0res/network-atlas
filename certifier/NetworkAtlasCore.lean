@@ -39,6 +39,13 @@ structure Edge where
   b : Nat
   deriving DecidableEq, Repr, Inhabited
 
+/-- Directed transmission event `(sourceId -> nodeId)` at synchronous step `step` (`v3`). -/
+structure InfectionEvent where
+  step     : Nat
+  nodeId   : Nat
+  sourceId : Nat
+  deriving DecidableEq, Repr, Inhabited
+
 /-- Per-node state exported in `network-atlas-scenario` JSON (v1 & v2). -/
 structure NodeState where
   id                  : Nat
