@@ -20,13 +20,26 @@ inductive Group where
   | B
   deriving DecidableEq, Repr, Inhabited
 
+/-- Protected-slot allocation rule (`v2`). -/
+inductive ProtectionRule where
+  | random
+  | highestDegree
+  | bridge
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Protected-slot blocking direction (`v2`): acquisition (`inDir`) or onward (`outDir`). -/
+inductive ProtectionDirection where
+  | inDir
+  | outDir
+  deriving DecidableEq, Repr, Inhabited
+
 /-- Structural edge record connecting two node IDs. -/
 structure Edge where
   a : Nat
   b : Nat
   deriving DecidableEq, Repr, Inhabited
 
-/-- Per-node state exported in `network-atlas-scenario` JSON. -/
+/-- Per-node state exported in `network-atlas-scenario` JSON (v1 & v2). -/
 structure NodeState where
   id                  : Nat
   group               : Group
@@ -39,6 +52,10 @@ structure NodeState where
   infectiousNeighbors : Nat
   exposure            : Float
   risk                : Float
+  recovered           : Bool := false
+  everInfected        : Bool := false
+  recoveredAt         : Option Nat := none
+  isProtected         : Bool := false
   deriving Repr, Inhabited
 
 /-- Group-level exact integer counts aggregated directly from `NodeState` list. -/
@@ -46,9 +63,12 @@ structure GroupCounts where
   n               : Nat := 0
   infected        : Nat := 0
   susceptible     : Nat := 0
+  recovered       : Nat := 0
+  everInfected    : Nat := 0
   initial         : Nat := 0
   eligible        : Nat := 0
   cumulative      : Nat := 0
+  protectedCount  : Nat := 0
   isolated        : Nat := 0
   targetDegreeSum : Nat := 0
   degreeSum       : Nat := 0
@@ -416,5 +436,151 @@ theorem witness_nonfinite_guard_diverges :
     guardedExceeds false false = true ∧
     (false = true → False) := by
   exact ⟨rfl, fun h => Bool.false_ne_true h⟩
+
+/-! ## v2 SIR + Protected Slots Model & Universal Theorems -/
+
+/-- Effective live-frontier edge predicate matching `isEdgeDiscordant` in `src/model.js`. -/
+def edgeIsDiscordantV2 (dir : ProtectionDirection)
+    (inf1 ever1 prot1 inf2 ever2 prot2 : Bool) : Bool :=
+  let tx1 := inf1 && !(dir == .outDir && prot1)
+  let acq1 := !ever1 && !(dir == .inDir && prot1)
+  let tx2 := inf2 && !(dir == .outDir && prot2)
+  let acq2 := !ever2 && !(dir == .inDir && prot2)
+  (tx1 && acq2) || (tx2 && acq1)
+
+/-- v2 per-node transmission risk with SIR recovery and binary `In` protection. -/
+def expectedNodeRiskV2 (dir : ProtectionDirection)
+    (infected recovered isProtected : Bool) (p : Float) (infectious : Nat) : Float :=
+  if infected || recovered || (dir == .inDir && isProtected) then
+    0.0
+  else
+    1.0 - Float.pow (1.0 - p) (Float.ofNat infectious)
+
+/-- Exact v2 SIR node-consistency predicate at simulation step `step`. -/
+def nodeSIRConsistent (step : Nat) (n : NodeState) : Bool :=
+  let disjoint := !(n.infected && n.recovered)
+  let everOk := n.everInfected == (n.infected || n.recovered)
+  let initOk := !n.initial || (n.everInfected && n.infectedAt == some 0)
+  let infAtOk :=
+    match n.everInfected, n.infectedAt with
+    | true, some t  => t ≤ step
+    | false, none   => true
+    | _, _          => false
+  let recAtOk :=
+    match n.recovered, n.recoveredAt with
+    | true, some tr =>
+      match n.infectedAt with
+      | some ti => ti < tr && tr ≤ step
+      | none    => false
+    | false, none   => true
+    | _, _          => false
+  disjoint && everOk && initOk && infAtOk && recAtOk
+
+/-- Aggregate exact integer SIR + protection counts for one group (`v2`). -/
+def aggregateGroupV2 : List NodeState → GroupCounts
+  | [] => {}
+  | node :: rest =>
+    let tail := aggregateGroupV2 rest
+    let infInc := if node.infected then 1 else 0
+    let recInc := if node.recovered then 1 else 0
+    let susInc := if !node.infected && !node.recovered then 1 else 0
+    let everInc := if node.everInfected then 1 else 0
+    let initInc := if node.initial then 1 else 0
+    let eligInc := if node.initial then 0 else 1
+    let cumInc := if !node.initial && node.everInfected then 1 else 0
+    let protInc := if node.isProtected then 1 else 0
+    let isoInc := if node.degree == 0 then 1 else 0
+    {
+      n               := tail.n + 1
+      infected        := tail.infected + infInc
+      susceptible     := tail.susceptible + susInc
+      recovered       := tail.recovered + recInc
+      everInfected    := tail.everInfected + everInc
+      initial         := tail.initial + initInc
+      eligible        := tail.eligible + eligInc
+      cumulative      := tail.cumulative + cumInc
+      protectedCount  := tail.protectedCount + protInc
+      isolated        := tail.isolated + isoInc
+      targetDegreeSum := tail.targetDegreeSum + node.degreeTarget
+      degreeSum       := tail.degreeSum + node.degree
+    }
+
+/-- Theorem 12: v2 discordant-edge classification is symmetric in endpoints. -/
+theorem edgeIsDiscordantV2_symm (dir : ProtectionDirection)
+    (i1 e1 p1 i2 e2 p2 : Bool) :
+    edgeIsDiscordantV2 dir i1 e1 p1 i2 e2 p2 = edgeIsDiscordantV2 dir i2 e2 p2 i1 e1 p1 := by
+  cases dir <;> cases i1 <;> cases e1 <;> cases p1 <;> cases i2 <;> cases e2 <;> cases p2 <;> rfl
+
+/-- Theorem 13: SIR compartment conservation (`S + I + R = n`) whenever `I` and `R` are disjoint. -/
+theorem aggregateGroupV2_sir_partition (nodes : List NodeState)
+    (hDisj : ∀ node ∈ nodes, !(node.infected && node.recovered) = true) :
+    (aggregateGroupV2 nodes).susceptible + (aggregateGroupV2 nodes).infected +
+      (aggregateGroupV2 nodes).recovered = (aggregateGroupV2 nodes).n := by
+  induction nodes with
+  | nil => rfl
+  | cons hd tl ih =>
+    have ih' := ih (fun node hm => hDisj node (List.mem_cons_of_mem hd hm))
+    have hhd := hDisj hd List.mem_cons_self
+    simp only [aggregateGroupV2]
+    cases hi : hd.infected <;> cases hr : hd.recovered
+    · simp; omega
+    · simp; omega
+    · simp; omega
+    · simp [hi, hr] at hhd
+
+/-- Theorem 14: `everInfected = infected + recovered` for consistent SIR nodes. -/
+theorem aggregateGroupV2_ever_eq_inf_plus_rec (nodes : List NodeState)
+    (hOk : ∀ node ∈ nodes,
+      node.everInfected = (node.infected || node.recovered) ∧
+      !(node.infected && node.recovered) = true) :
+    (aggregateGroupV2 nodes).everInfected =
+      (aggregateGroupV2 nodes).infected + (aggregateGroupV2 nodes).recovered := by
+  induction nodes with
+  | nil => rfl
+  | cons hd tl ih =>
+    have ih' := ih (fun node hm => hOk node (List.mem_cons_of_mem hd hm))
+    have ⟨hEver, hDisj⟩ := hOk hd List.mem_cons_self
+    simp only [aggregateGroupV2]
+    cases hi : hd.infected <;> cases hr : hd.recovered <;> simp [hi, hr] at hEver hDisj
+    · simp [hEver]; omega
+    · simp [hEver]; omega
+    · simp [hEver]; omega
+
+/-- Theorem 15: `everInfected = initial + cumulative` when initial seeds stay ever-infected. -/
+theorem aggregateGroupV2_ever_eq_init_plus_cum (nodes : List NodeState)
+    (hInit : ∀ node ∈ nodes, node.initial = true → node.everInfected = true) :
+    (aggregateGroupV2 nodes).everInfected =
+      (aggregateGroupV2 nodes).initial + (aggregateGroupV2 nodes).cumulative := by
+  induction nodes with
+  | nil => rfl
+  | cons hd tl ih =>
+    have ih' := ih (fun node hm => hInit node (List.mem_cons_of_mem hd hm))
+    have hhd := hInit hd List.mem_cons_self
+    simp only [aggregateGroupV2]
+    cases hi : hd.initial <;> cases he : hd.everInfected
+    · simp; omega
+    · simp; omega
+    · exfalso; exact Bool.false_ne_true (he.symm.trans (hhd hi))
+    · simp; omega
+
+/-- Theorem 16: Protected count never exceeds group size (`protectedCount ≤ n`). -/
+theorem aggregateGroupV2_protected_le_n (nodes : List NodeState) :
+    (aggregateGroupV2 nodes).protectedCount ≤ (aggregateGroupV2 nodes).n := by
+  induction nodes with
+  | nil => exact Nat.le_refl 0
+  | cons hd tl ih =>
+    simp only [aggregateGroupV2]
+    cases hd.isProtected <;> simp <;> omega
+
+/-- Theorem 17: Binary `In`-direction protection yields exact zero acquisition risk. -/
+theorem protection_in_zero_risk (inf rec : Bool) (p : Float) (m : Nat) :
+    expectedNodeRiskV2 .inDir inf rec true p m = 0.0 := by
+  unfold expectedNodeRiskV2
+  cases inf <;> cases rec <;> rfl
+
+/-- Theorem 18: Clamped protection budget never exceeds eligible node count. -/
+theorem effectiveBudget_le_eligible (budget eligible : Nat) :
+    min budget eligible ≤ eligible :=
+  Nat.min_le_right budget eligible
 
 end PCNetworkAtlas.Core

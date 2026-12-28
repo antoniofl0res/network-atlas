@@ -20,18 +20,22 @@ open PCNetworkAtlas.Core
 
 namespace PCNetworkAtlas.Replay
 
-/-- Simulation parameters matching `scenario.parameters` in `src/model.js`. -/
+/-- Simulation parameters matching `scenario.parameters` in `src/model.js` (v1 & v2). -/
 structure SimParams where
-  nA : Nat
-  nB : Nat
-  sA : Float
-  sB : Float
-  cA : Float
-  cB : Float
-  kA : Nat
-  kB : Nat
-  pA : Float
-  pB : Float
+  nA                  : Nat
+  nB                  : Nat
+  sA                  : Float
+  sB                  : Float
+  cA                  : Float
+  cB                  : Float
+  kA                  : Nat
+  kB                  : Nat
+  pA                  : Float
+  pB                  : Float
+  protectionBudget    : Nat := 0
+  protectionRule      : ProtectionRule := .random
+  protectionDirection : ProtectionDirection := .inDir
+  recoveryRate        : Float := 0.0
   deriving Repr, Inhabited
 
 /-- Lightweight replayed network state for exact differential certification. -/
@@ -46,8 +50,13 @@ structure ReplayedNetwork where
   unmatched       : Nat
   initial         : Array Bool
   infected        : Array Bool
+  recovered       : Array Bool
+  everInfected    : Array Bool
+  isProtected     : Array Bool
   infectedAt      : Array (Option Nat)
+  recoveredAt     : Array (Option Nat)
   initialIds      : Array Nat
+  protectedIds    : Array Nat
   step            : Nat
   initRandomState : UInt32
   rngState        : UInt32
@@ -284,7 +293,10 @@ def buildNetwork (params : SimParams) (seed : Int) : ReplayedNetwork := Id.run d
   -- Seed initial infections per group
   let mut initial : Array Bool := Array.replicate n false
   let mut infected : Array Bool := Array.replicate n false
+  let mut recovered : Array Bool := Array.replicate n false
+  let mut everInfected : Array Bool := Array.replicate n false
   let mut infectedAt : Array (Option Nat) := Array.replicate n none
+  let recoveredAt : Array (Option Nat) := Array.replicate n none
   for g in [0:2] do
     let baseGroup := if g == 0 then groupA else groupB
     let cG := if g == 0 then params.cA else params.cB
@@ -295,31 +307,78 @@ def buildNetwork (params : SimParams) (seed : Int) : ReplayedNetwork := Id.run d
       let nid := shuf[i]!
       initial := initial.set! nid true
       infected := infected.set! nid true
+      everInfected := everInfected.set! nid true
       infectedAt := infectedAt.set! nid (some 0)
 
+  -- Allocate protected slots (0 PRNG draws when protectionBudget == 0)
+  let mut isProtected : Array Bool := Array.replicate n false
+  if params.protectionBudget > 0 then
+    let mut elig : Array Nat := #[]
+    for i in [0:n] do
+      if params.protectionDirection == .outDir || !initial[i]! then
+        elig := elig.push i
+    let eff := min params.protectionBudget elig.size
+    if eff > 0 then
+      let ordered : Array Nat :=
+        match params.protectionRule with
+        | .random =>
+          let (shuf, _) := fisherYatesShuffle elig s
+          shuf
+        | .highestDegree =>
+          elig.qsort fun a b =>
+            let da := neighbors[a]!.size
+            let db := neighbors[b]!.size
+            if da != db then da > db else a < b
+        | .bridge => (Id.run do
+            let mut crossArr : Array Nat := Array.mkEmpty n
+            for u in [0:n] do
+              let isA := u < nA
+              let mut c : Nat := 0
+              for nb in neighbors[u]! do
+                if (nb < nA) != isA then c := c + 1
+              crossArr := crossArr.push c
+            return elig.qsort fun a b =>
+              let ca := crossArr[a]!
+              let cb := crossArr[b]!
+              if ca != cb then ca > cb
+              else
+                let da := neighbors[a]!.size
+                let db := neighbors[b]!.size
+                if da != db then da > db else a < b)
+      for i in [0:eff] do
+        isProtected := isProtected.set! ordered[i]! true
+
   let mut initialIds : Array Nat := #[]
+  let mut protectedIds : Array Nat := #[]
   for i in [0:n] do
     if initial[i]! then initialIds := initialIds.push i
+    if isProtected[i]! then protectedIds := protectedIds.push i
 
   let initRand := initialRandomStateU32 seed
   return {
     params, seed, nA, nB, degreeTargets, neighbors, edges, unmatched,
-    initial, infected, infectedAt, initialIds,
+    initial, infected, recovered, everInfected, isProtected, infectedAt, recoveredAt,
+    initialIds, protectedIds,
     step := 0, initRandomState := initRand, rngState := initRand, boundaryDraws := 0
   }
 
-/-- Exact replay of one synchronous `stepOutbreak(network)` step. -/
+/-- Exact replay of one synchronous `stepOutbreak(network)` step (SI or SIR + Protection). -/
 def stepOutbreak (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
   let n := net.nA + net.nB
+  let dir := net.params.protectionDirection
+  let recRate := net.params.recoveryRate
   let mut s := net.rngState
   let mut transmitted : Array Nat := #[]
+  let mut newlyRecovered : Array Nat := #[]
   let mut bDraws := net.boundaryDraws
   for i in [0:n] do
-    if !net.infected[i]! then
+    let blockedIn := dir == .inDir && net.isProtected[i]!
+    if !net.infected[i]! && !net.recovered[i]! && !blockedIn then
       let nbs := net.neighbors[i]!
       let mut infCount : Nat := 0
       for nb in nbs do
-        if net.infected[nb]! then infCount := infCount + 1
+        if net.infected[nb]! && !(dir == .outDir && net.isProtected[nb]!) then
+          infCount := infCount + 1
       if infCount > 0 then
         let pG := if i < net.nA then net.params.pA else net.params.pB
         let risk := 1.0 - Float.pow (1.0 - pG) (Float.ofNat infCount)
@@ -330,17 +389,38 @@ def stepOutbreak (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
           if (u - risk).abs <= 1.0e-12 then
             bDraws := bDraws + 1
           if u < risk then
-            -- Consume one PRNG draw picking the source among infectious neighbors
+            -- Consume one PRNG draw picking the source among transmitting neighbors
             let (s2, _) := mulberryStep s
             s := s2
             transmitted := transmitted.push i
+  if recRate > 0.0 then
+    for i in [0:n] do
+      if net.infected[i]! then
+        let (s1, out) := mulberryStep s
+        s := s1
+        let u := drawToFloat out
+        if (u - recRate).abs <= 1.0e-12 then
+          bDraws := bDraws + 1
+        if u < recRate then
+          newlyRecovered := newlyRecovered.push i
   let nextStep := net.step + 1
   let mut inf := net.infected
+  let mut recArr := net.recovered
+  let mut ever := net.everInfected
   let mut infAt := net.infectedAt
+  let mut recAt := net.recoveredAt
   for nid in transmitted do
     inf := inf.set! nid true
+    ever := ever.set! nid true
     infAt := infAt.set! nid (some nextStep)
-  return { net with infected := inf, infectedAt := infAt, step := nextStep, rngState := s, boundaryDraws := bDraws }
+  for nid in newlyRecovered do
+    inf := inf.set! nid false
+    recArr := recArr.set! nid true
+    recAt := recAt.set! nid (some nextStep)
+  return { net with
+    infected := inf, recovered := recArr, everInfected := ever,
+    infectedAt := infAt, recoveredAt := recAt,
+    step := nextStep, rngState := s, boundaryDraws := bDraws }
 
 /-- Run `steps` synchronous steps from a built network. -/
 def runSteps (net : ReplayedNetwork) (steps : Nat) : ReplayedNetwork := Id.run do
@@ -351,44 +431,63 @@ def runSteps (net : ReplayedNetwork) (steps : Nat) : ReplayedNetwork := Id.run d
 
 /-- Summary counts from a replayed network (exact `Nat`). -/
 structure ReplayCounts where
-  infA       : Nat
-  cumA       : Nat
-  eligA      : Nat
-  isoA       : Nat
-  infB       : Nat
-  cumB       : Nat
-  eligB      : Nat
-  isoB       : Nat
-  crossEdges : Nat
+  infA        : Nat
+  recA        : Nat
+  everA       : Nat
+  cumA        : Nat
+  eligA       : Nat
+  protA       : Nat
+  isoA        : Nat
+  infB        : Nat
+  recB        : Nat
+  everB       : Nat
+  cumB        : Nat
+  eligB       : Nat
+  protB       : Nat
+  isoB        : Nat
+  crossEdges  : Nat
   withinEdges : Nat
-  discordant : Nat
+  discordant  : Nat
   deriving DecidableEq, Repr, Inhabited
 
 def computeCounts (net : ReplayedNetwork) : ReplayCounts := Id.run do
-  let mut infA := 0; let mut cumA := 0; let mut eligA := 0; let mut isoA := 0
-  let mut infB := 0; let mut cumB := 0; let mut eligB := 0; let mut isoB := 0
+  let mut infA := 0; let mut recA := 0; let mut everA := 0; let mut cumA := 0; let mut eligA := 0; let mut protA := 0; let mut isoA := 0
+  let mut infB := 0; let mut recB := 0; let mut everB := 0; let mut cumB := 0; let mut eligB := 0; let mut protB := 0; let mut isoB := 0
   for i in [0:net.nA + net.nB] do
     let isA := i < net.nA
     let isInf := net.infected[i]!
+    let isRec := net.recovered[i]!
+    let isEver := net.everInfected[i]!
     let isInit := net.initial[i]!
+    let isProt := net.isProtected[i]!
     let isIso := net.neighbors[i]!.size == 0
     if isA then
       if isInf then infA := infA + 1
+      if isRec then recA := recA + 1
+      if isEver then everA := everA + 1
       if !isInit then
         eligA := eligA + 1
-        if isInf then cumA := cumA + 1
+        if isEver then cumA := cumA + 1
+      if isProt then protA := protA + 1
       if isIso then isoA := isoA + 1
     else
       if isInf then infB := infB + 1
+      if isRec then recB := recB + 1
+      if isEver then everB := everB + 1
       if !isInit then
         eligB := eligB + 1
-        if isInf then cumB := cumB + 1
+        if isEver then cumB := cumB + 1
+      if isProt then protB := protB + 1
       if isIso then isoB := isoB + 1
+  let dir := net.params.protectionDirection
   let mut cross := 0; let mut within := 0; let mut disc := 0
   for (a, b) in net.edges do
     if (a < net.nA) != (b < net.nA) then cross := cross + 1 else within := within + 1
-    if net.infected[a]! != net.infected[b]! then disc := disc + 1
-  return { infA, cumA, eligA, isoA, infB, cumB, eligB, isoB,
+    if edgeIsDiscordantV2 dir net.infected[a]! net.everInfected[a]! net.isProtected[a]!
+         net.infected[b]! net.everInfected[b]! net.isProtected[b]! then
+      disc := disc + 1
+  return { infA, recA, everA, cumA, eligA, protA, isoA,
+           infB, recB, everB, cumB, eligB, protB, isoB,
            crossEdges := cross, withinEdges := within, discordant := disc }
 
 /-! ## Universal Replay Theorems (zero escape hatches) -/

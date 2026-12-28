@@ -14,6 +14,7 @@ self.onmessage = (event) => {
     const replicateSeed = (seed + run * 9973) % 2147483647;
     const network = buildNetwork(params, replicateSeed);
     const initialInfectedIds = network.nodes.filter((node) => node.initial).map((node) => node.id);
+    const protectedIds = network.nodes.filter((node) => node.protected).map((node) => node.id);
     for (let step = 0; step < steps; step += 1) stepOutbreak(network);
     const finalMetrics = getMetrics(network);
     gaps.push(finalMetrics.gap);
@@ -25,6 +26,7 @@ self.onmessage = (event) => {
       initialRandomState: network.randomState,
       finalRandomState: network.random.getState(),
       initialInfectedIds,
+      protectedIds,
       finalMetrics,
       unmatchedPairings: network.unmatched,
       history: network.history.map((point) => ({ ...point })),

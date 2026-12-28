@@ -25,6 +25,7 @@ refreshIcons();
 
 const $ = (id) => document.getElementById(id);
 const paramsKeys = ['nA', 'nB', 'sA', 'sB', 'cA', 'cB', 'kA', 'kB', 'pA', 'pB'];
+const allParamKeys = [...paramsKeys, 'protectionBudget', 'protectionRule', 'protectionDirection', 'recoveryRate'];
 const state = {
   params: { ...PRESETS.mixing },
   seed: 271828,
@@ -139,6 +140,12 @@ function syncControls() {
   $('valPB').textContent = formatProbability(p.pB);
   $('sliderPA').setAttribute('aria-valuetext', formatProbability(p.pA));
   $('sliderPB').setAttribute('aria-valuetext', formatProbability(p.pB));
+  $('sliderProtectionBudget').value = p.protectionBudget ?? 0;
+  $('valProtectionBudget').textContent = p.protectionBudget ?? 0;
+  $('selectProtectionRule').value = p.protectionRule || 'random';
+  $('selectProtectionDirection').value = p.protectionDirection || 'in';
+  $('sliderRecoveryRate').value = p.recoveryRate ?? 0;
+  $('valRecoveryRate').textContent = percent(p.recoveryRate ?? 0, 0);
   const minA = minimumMixing('A', p);
   const minB = minimumMixing('B', p);
   const active = minA > 0 ? `Reciprocity sets the minimum sA to ${minA.toFixed(2)}.` : minB > 0 ? `Reciprocity sets the minimum sB to ${minB.toFixed(2)}.` : 'Cross-group ties are balanced automatically.';
@@ -150,10 +157,28 @@ function updateUI() {
   if (!state.network) return;
   const m = getMetrics(state.network);
   const theory = meanField(state.network);
+  const p = state.network.params;
+  const hasRec = (p.recoveryRate || 0) > 0;
+  const hasProt = (p.protectionBudget || 0) > 0;
   $('metricA').textContent = percent(m.A.prevalence);
   $('metricB').textContent = percent(m.B.prevalence);
-  $('metricACount').textContent = `${m.A.infected} of ${m.A.n} people`;
-  $('metricBCount').textContent = `${m.B.infected} of ${m.B.n} people`;
+  $('metricACount').textContent = hasRec
+    ? `${m.A.infected} active · ${m.A.recovered} recovered of ${m.A.n}`
+    : `${m.A.infected} of ${m.A.n} people`;
+  $('metricBCount').textContent = hasRec
+    ? `${m.B.infected} active · ${m.B.recovered} recovered of ${m.B.n}`
+    : `${m.B.infected} of ${m.B.n} people`;
+  $('protectedLegend').classList.toggle('hidden', m.protectedTotal === 0);
+  $('recoveredLegend').classList.toggle('hidden', !hasRec && m.A.recovered + m.B.recovered === 0);
+  const protSummary = hasProt
+    ? `${m.protectedTotal} protected (${p.protectionRule}, blocks ${p.protectionDirection === 'out' ? 'onward' : 'acquisition'} · A ${m.A.protectedCount} / B ${m.B.protectedCount})`
+    : 'No protected slots active';
+  const recSummary = hasRec ? `SIR recovery ${percent(p.recoveryRate, 0)}/step` : 'chronic SI (no recovery)';
+  $('protectionNote').textContent = `${protSummary} · ${recSummary}.`;
+  $('meanFieldTitle').textContent = (hasProt || hasRec) ? 'Unprotected SI baseline' : 'Mean-field check';
+  $('meanFieldSubtitle').textContent = (hasProt || hasRec)
+    ? 'At t = 0, unprotected SI reference risk:'
+    : 'At t = 0, predicted infection chance:';
   $('riskA').textContent = formatProbability(m.A.nextRisk);
   $('riskB').textContent = formatProbability(m.B.nextRisk);
   $('metricGap').textContent = signedPP(m.gap);
@@ -236,11 +261,19 @@ function updatePersonPanel() {
   navigation.textContent = `Focused: ${node.group}-${localIndex} + ${node.neighbors.length} contacts · Click empty space to clear`;
   $('personShape').className = `shape ${node.group === 'A' ? 'shape-circle' : 'shape-square'}`;
   $('personName').textContent = `Person ${node.group}-${localIndex}`;
-  $('personStatus').textContent = !node.infected ? 'Susceptible' : node.initial ? 'Initially infected' : `Infected at step ${node.infectedAt}`;
+  $('personStatus').textContent = node.recovered
+    ? `Recovered at step ${node.recoveredAt}`
+    : !node.infected
+      ? 'Susceptible'
+      : node.initial
+        ? 'Initially infected'
+        : `Infected at step ${node.infectedAt}`;
   $('personDegree').textContent = `${node.neighbors.length} / ${node.degreeTarget}`;
   $('personInfectious').textContent = node.infectiousNeighbors;
   $('personExposure').textContent = percent(node.exposure);
-  $('personRisk').textContent = node.infected ? '—' : formatProbability(node.risk);
+  $('personRisk').textContent = (node.infected || node.recovered) ? '—' : formatProbability(node.risk);
+  const dirLabel = (state.network.params.protectionDirection || 'in') === 'out' ? 'Out (onward)' : 'In (acquisition)';
+  $('personProtection').textContent = node.protected ? `Protected · ${dirLabel}` : 'None';
   $('toggleInfectionBtn').disabled = state.network.step !== 0;
   $('toggleInfectionBtn').querySelector('span').textContent = node.infected ? 'Remove initial infection' : 'Add initial infection';
   $('toggleHint').textContent = state.network.step === 0 ? 'This changes the initial conditions while keeping the same network.' : 'Reset the outbreak to edit initial infections.';
@@ -286,9 +319,9 @@ function doStep() {
     showPredictionResult();
     return;
   }
-  if (!state.network.nodes.some((node) => !node.infected && node.risk > 0)) {
+  if (!state.network.nodes.some((node) => (!node.infected && !node.recovered && node.risk > 0) || ((state.network.params.recoveryRate || 0) > 0 && node.infected))) {
     stopPlayback();
-    showToast('No remaining susceptible person has an infectious contact.');
+    showToast('No remaining active transmissions or recoveries.');
     return;
   }
   if (state.network.step >= MAX_STEPS) stopPlayback();
@@ -377,7 +410,7 @@ function applyPreset(name, { preserveLesson = false } = {}) {
   const preset = PRESETS[name];
   if (!preset) return;
   stopPlayback();
-  for (const key of paramsKeys) state.params[key] = preset[key];
+  for (const key of allParamKeys) state.params[key] = preset[key];
   document.querySelectorAll('[data-preset]').forEach((button) => button.classList.toggle('active', button.dataset.preset === name));
   $('sceneScenario').textContent = preset.label;
   if (!preserveLesson) {
@@ -467,7 +500,7 @@ function downloadScenario() {
   }
   const scenario = {
     format: 'network-atlas-scenario',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     scenario: {
       name: $('sceneScenario').textContent,
@@ -478,6 +511,7 @@ function downloadScenario() {
     initialConditions: {
       randomState: network.randomState,
       infectedIds: network.nodes.filter((node) => node.initial).map((node) => node.id),
+      protectedIds: network.nodes.filter((node) => node.protected).map((node) => node.id),
       prevalence: initialPrevalence,
     },
     current: {
@@ -486,6 +520,7 @@ function downloadScenario() {
       metrics: getMetrics(network),
       meanField: meanField(network),
       infectedIds: network.nodes.filter((node) => node.infected).map((node) => node.id),
+      recoveredIds: network.nodes.filter((node) => node.recovered).map((node) => node.id),
       unmatchedPairings: network.unmatched,
     },
     network: {
@@ -497,8 +532,12 @@ function downloadScenario() {
         degree: node.neighbors.length,
         neighborIds: node.neighbors.map((neighbor) => neighbor.id),
         infected: node.infected,
+        recovered: node.recovered,
+        everInfected: node.everInfected,
         initial: node.initial,
         infectedAt: node.infectedAt,
+        recoveredAt: node.recoveredAt,
+        protected: node.protected,
         exposure: node.exposure,
         infectiousNeighbors: node.infectiousNeighbors,
         risk: node.risk,
@@ -676,7 +715,7 @@ function downloadExperimentJSON() {
   const sorted = [...result.gaps].sort((a, b) => a - b);
   const payload = {
     format: 'network-atlas-repeated-experiment',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     scenario: {
       name: $('sceneScenario').textContent,
@@ -706,6 +745,30 @@ function downloadExperimentJSON() {
 
 // Controls
 for (const key of paramsKeys) $(`slider${key.toUpperCase()}`).addEventListener('input', handleSlider);
+$('sliderProtectionBudget').addEventListener('input', (event) => {
+  state.params.protectionBudget = Number.parseInt(event.currentTarget.value, 10) || 0;
+  markCustom();
+  syncControls();
+  clearTimeout(state.rebuildTimer);
+  state.rebuildTimer = setTimeout(() => rebuildNetwork(), 130);
+});
+$('selectProtectionRule').addEventListener('change', (event) => {
+  state.params.protectionRule = event.currentTarget.value;
+  markCustom();
+  rebuildNetwork();
+});
+$('selectProtectionDirection').addEventListener('change', (event) => {
+  state.params.protectionDirection = event.currentTarget.value;
+  markCustom();
+  rebuildNetwork();
+});
+$('sliderRecoveryRate').addEventListener('input', (event) => {
+  state.params.recoveryRate = clamp(Number.parseFloat(event.currentTarget.value) || 0, 0, 0.5);
+  markCustom();
+  syncControls();
+  clearTimeout(state.rebuildTimer);
+  state.rebuildTimer = setTimeout(() => rebuildNetwork(), 130);
+});
 document.querySelectorAll('[data-preset]').forEach((button) => button.addEventListener('click', () => applyPreset(button.dataset.preset)));
 document.querySelectorAll('[data-lesson]').forEach((button) => button.addEventListener('click', () => setLesson(Number(button.dataset.lesson))));
 document.querySelectorAll('[data-prediction]').forEach((button) => button.addEventListener('click', () => {
