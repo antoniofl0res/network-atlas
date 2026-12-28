@@ -1,5 +1,5 @@
 export const GROUP = { A: 0, B: 1 };
-export const MAX_STEPS = 250;
+export const MAX_STEPS = 500;
 
 export const PRESETS = {
   mixing: {

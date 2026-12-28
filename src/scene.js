@@ -23,6 +23,10 @@ export class NetworkScene {
     this.display = { cross: true, glow: true, labels: true, autoRotate: false, frontier: false };
     this.frontierLines = null;
     this.frontierCount = 0;
+    this.frontierVisibleCount = 0;
+    this.focusLines = { within: null, cross: null };
+    this.focusCounts = { within: 0, cross: 0 };
+    this.focusNodeCount = 0;
     this.clock = new THREE.Clock();
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
@@ -38,7 +42,7 @@ export class NetworkScene {
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.domElement.tabIndex = 0;
     this.renderer.domElement.setAttribute('role', 'application');
-    this.renderer.domElement.setAttribute('aria-label', 'Interactive 3D contact network. Drag to orbit, scroll to zoom, arrow keys to select a person, and Enter to toggle an initial infection at time zero.');
+    this.renderer.domElement.setAttribute('aria-label', 'Interactive 3D contact network. Drag to orbit, scroll to zoom, arrow keys to focus a person and their direct contacts, Enter to toggle an initial infection at time zero, and Escape to restore the full network.');
     container.prepend(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -112,7 +116,7 @@ export class NetworkScene {
     canvas.addEventListener('pointerup', (event) => {
       if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 5) return;
       const node = this.pick(event);
-      if (node) this.callbacks.onSelect?.(node);
+      this.callbacks.onSelect?.(node);
       down = null;
     });
     canvas.addEventListener('pointermove', (event) => {
@@ -128,6 +132,7 @@ export class NetworkScene {
       if (['ArrowRight', 'ArrowDown'].includes(event.key)) this.callbacks.onCycle?.(1);
       if (['ArrowLeft', 'ArrowUp'].includes(event.key)) this.callbacks.onCycle?.(-1);
       if (event.key === 'Enter' || event.key === ' ') this.callbacks.onToggle?.();
+      if (event.key === 'Escape') this.callbacks.onClear?.();
     });
   }
 
@@ -155,6 +160,10 @@ export class NetworkScene {
     this.edgeLines = [];
     this.frontierLines = null;
     this.frontierCount = 0;
+    this.frontierVisibleCount = 0;
+    this.focusLines = { within: null, cross: null };
+    this.focusCounts = { within: 0, cross: 0 };
+    this.focusNodeCount = 0;
   }
 
   setNetwork(network) {
@@ -243,6 +252,53 @@ export class NetworkScene {
     this.frontierLines.frustumCulled = false;
     this.frontierLines.visible = false;
     this.dynamic.add(this.frontierLines);
+
+    // Selection shows every direct tie, independently of background-edge sampling.
+    for (const type of ['within', 'cross']) {
+      const geometry = new THREE.BufferGeometry();
+      const positions = new THREE.Float32BufferAttribute(new Float32Array(this.network.edges.length * 6), 3);
+      positions.setUsage(THREE.DynamicDrawUsage);
+      geometry.setAttribute('position', positions);
+      geometry.setDrawRange(0, 0);
+      const material = type === 'cross'
+        ? new THREE.LineDashedMaterial({ color: 0xe6c979, transparent: true, opacity: 0.9, dashSize: 0.11, gapSize: 0.075, depthWrite: false })
+        : new THREE.LineBasicMaterial({ color: 0xd7e6df, transparent: true, opacity: 0.76, depthWrite: false });
+      const lines = new THREE.LineSegments(geometry, material);
+      lines.userData.type = type;
+      lines.frustumCulled = false;
+      lines.visible = false;
+      this.focusLines[type] = lines;
+      this.dynamic.add(lines);
+    }
+  }
+
+  updateFocus() {
+    if (!this.network || !this.focusLines.within) return;
+    const selected = this.network.nodes[this.selectedId];
+    this.focusCounts = { within: 0, cross: 0 };
+    this.focusNodeCount = selected ? selected.neighbors.length + 1 : 0;
+    for (const edge of this.network.edges) {
+      if (!selected || (edge.a.id !== selected.id && edge.b.id !== selected.id)) continue;
+      const type = edge.cross ? 'cross' : 'within';
+      const lines = this.focusLines[type];
+      const positions = lines.geometry.attributes.position;
+      let offset = this.focusCounts[type] * 6;
+      for (const node of [edge.a, edge.b]) {
+        positions.array[offset++] = node.position.x;
+        positions.array[offset++] = node.position.y;
+        positions.array[offset++] = node.position.z;
+      }
+      this.focusCounts[type] += 1;
+    }
+    for (const type of ['within', 'cross']) {
+      const lines = this.focusLines[type];
+      const count = this.focusCounts[type];
+      lines.geometry.attributes.position.needsUpdate = true;
+      lines.geometry.setDrawRange(0, count * 2);
+      if (type === 'cross') lines.computeLineDistances();
+      lines.visible = count > 0 && (type === 'within' || this.display.cross);
+    }
+    this.needsRender = true;
   }
 
   updateFrontier() {
@@ -250,18 +306,21 @@ export class NetworkScene {
     const positions = this.frontierLines.geometry.attributes.position;
     let offset = 0;
     this.frontierCount = 0;
+    this.frontierVisibleCount = 0;
     for (const edge of this.network.edges) {
       if (edge.a.infected === edge.b.infected) continue;
+      this.frontierCount += 1;
+      if (this.selectedId !== null && edge.a.id !== this.selectedId && edge.b.id !== this.selectedId) continue;
       for (const node of [edge.a, edge.b]) {
         positions.array[offset++] = node.position.x;
         positions.array[offset++] = node.position.y;
         positions.array[offset++] = node.position.z;
       }
-      this.frontierCount += 1;
+      this.frontierVisibleCount += 1;
     }
     positions.needsUpdate = true;
-    this.frontierLines.geometry.setDrawRange(0, this.frontierCount * 2);
-    this.frontierLines.visible = this.display.frontier && this.frontierCount > 0;
+    this.frontierLines.geometry.setDrawRange(0, this.frontierVisibleCount * 2);
+    this.frontierLines.visible = this.display.frontier && this.frontierVisibleCount > 0;
   }
 
   updateNodes() {
@@ -269,19 +328,25 @@ export class NetworkScene {
     this.updateFrontier();
     const matrix = new THREE.Matrix4();
     const color = new THREE.Color();
+    const background = new THREE.Color(COLORS.background);
     const scaleVector = new THREE.Vector3();
     const quaternion = new THREE.Quaternion();
+    const selectedNode = this.network.nodes[this.selectedId];
+    const focusIds = selectedNode ? new Set([selectedNode.id, ...selectedNode.neighbors.map((node) => node.id)]) : null;
     for (const mesh of this.nodeMeshes) {
       const group = mesh.userData.group;
       const nodes = this.network.nodes.filter((node) => node.group === group);
       nodes.forEach((node, index) => {
         const status = !node.infected ? 'susceptible' : node.initial ? 'initial' : 'acquired';
         const selected = node.id === this.selectedId;
-        const scale = selected ? 1.75 : node.infected ? 1.22 : 1;
+        const inFocus = !focusIds || focusIds.has(node.id);
+        const scale = selected ? 1.75 : !inFocus ? 0.62 : node.infected ? 1.22 : 1;
         scaleVector.setScalar(scale);
         matrix.compose(node.position, quaternion, scaleVector);
         mesh.setMatrixAt(index, matrix);
-        mesh.setColorAt(index, color.setHex(COLORS[group][status]));
+        color.setHex(COLORS[group][status]);
+        if (!inFocus) color.lerp(background, 0.9);
+        mesh.setColorAt(index, color);
       });
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -289,7 +354,8 @@ export class NetworkScene {
     }
 
     this.network.nodes.forEach((node, index) => {
-      const scale = node.infected && this.display.glow ? (node.infectedAt === this.network.step && this.network.step > 0 ? 1.75 : 1.35) : 0;
+      const inFocus = !focusIds || focusIds.has(node.id);
+      const scale = inFocus && node.infected && this.display.glow ? (node.infectedAt === this.network.step && this.network.step > 0 ? 1.75 : 1.35) : 0;
       matrix.compose(node.position, quaternion, scaleVector.setScalar(scale));
       this.halos.setMatrixAt(index, matrix);
     });
@@ -303,7 +369,20 @@ export class NetworkScene {
 
   setSelected(node) {
     this.selectedId = node?.id ?? null;
+    this.updateFocus();
     this.updateNodes();
+    this.applyDisplay();
+  }
+
+  getFocusStats() {
+    const selected = this.network?.nodes[this.selectedId];
+    return {
+      selectedNodeId: this.selectedId,
+      focusNodeCount: this.focusNodeCount,
+      focusNeighborIds: selected ? selected.neighbors.map((node) => node.id) : [],
+      renderedFocusEdges: this.focusCounts.within + (this.display.cross ? this.focusCounts.cross : 0),
+      totalFocusEdges: this.focusCounts.within + this.focusCounts.cross,
+    };
   }
 
   updateLabels() {
@@ -315,11 +394,17 @@ export class NetworkScene {
   applyDisplay() {
     for (const line of this.edgeLines) {
       if (line.userData.type === 'cross') line.visible = this.display.cross;
-      line.material.opacity = this.display.frontier
-        ? (line.userData.type === 'cross' ? 0.045 : 0.025)
-        : line.userData.baseOpacity;
+      line.material.opacity = this.selectedId !== null
+        ? (line.userData.type === 'cross' ? 0.025 : 0.012)
+        : this.display.frontier
+          ? (line.userData.type === 'cross' ? 0.045 : 0.025)
+          : line.userData.baseOpacity;
     }
-    if (this.frontierLines) this.frontierLines.visible = this.display.frontier && this.frontierCount > 0;
+    if (this.frontierLines) this.frontierLines.visible = this.display.frontier && this.frontierVisibleCount > 0;
+    for (const type of ['within', 'cross']) {
+      const lines = this.focusLines[type];
+      if (lines) lines.visible = this.focusCounts[type] > 0 && (type === 'within' || this.display.cross);
+    }
     if (this.halos) this.halos.visible = this.display.glow;
     this.controls.autoRotate = this.display.autoRotate && !this.reducedMotion;
     this.labels.forEach((label) => { label.hidden = !this.display.labels; });
@@ -329,13 +414,15 @@ export class NetworkScene {
 
   setDisplay(key, value) {
     this.display[key] = value;
+    if (key === 'cross') this.updateFocus();
     if (key === 'glow') this.updateNodes();
     this.applyDisplay();
   }
 
   animateTransmission(transmissions) {
     if (this.reducedMotion) return;
-    this.pulses = transmissions.slice(0, 100).map(({ node, source }) => ({
+    const relevant = this.selectedId === null ? transmissions : transmissions.filter(({ node, source }) => node.id === this.selectedId || source.id === this.selectedId);
+    this.pulses = relevant.slice(0, 100).map(({ node, source }) => ({
       from: new THREE.Vector3().copy(source.position), to: new THREE.Vector3().copy(node.position), progress: 0,
     }));
     this.pulseMesh.count = this.pulses.length;
@@ -408,6 +495,17 @@ export class NetworkScene {
     }
   }
 
+  getScreenPosition(nodeId) {
+    const node = this.network?.nodes[nodeId];
+    if (!node) return null;
+    const point = new THREE.Vector3(node.position.x, node.position.y, node.position.z).project(this.camera);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return {
+      x: rect.left + (point.x * 0.5 + 0.5) * rect.width,
+      y: rect.top + (-point.y * 0.5 + 0.5) * rect.height,
+    };
+  }
+
   getStats() {
     return {
       fps: this.fps,
@@ -416,7 +514,10 @@ export class NetworkScene {
       nodes: this.network?.nodes.length || 0,
       visualEdges: this.edgeLines.reduce((sum, line) => sum + line.geometry.attributes.position.count / 2, 0),
       frontierEnabled: this.display.frontier,
-      frontierEdges: this.frontierCount,
+      frontierEdges: this.frontierVisibleCount,
+      frontierTotalEdges: this.frontierCount,
+      focusEdges: this.focusCounts.within + this.focusCounts.cross,
+      focused: this.selectedId !== null,
     };
   }
 

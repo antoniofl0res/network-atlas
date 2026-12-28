@@ -30,6 +30,8 @@ try {
   results.coldStartMs = Date.now() - started;
   assert.equal((await state()).step, 0);
   assert.equal((await state()).params.nA, 420);
+  assert.equal(await page.locator('#stepLabel').textContent(), 'Step 0 of 500');
+  assert.equal(await page.locator('.control-label').filter({ hasText: 'Per-contact acquisition risk' }).count(), 1);
   assert.equal(await page.locator('#sceneContainer canvas').count(), 1);
   await page.screenshot({ path: path.join(outputDir, 'desktop-full.jpg'), fullPage: true, type: 'jpeg', quality: 86 });
   await page.locator('.scene-card').screenshot({ path: path.join(outputDir, 'scene-desktop.jpg'), type: 'jpeg', quality: 88 });
@@ -63,6 +65,28 @@ try {
   const infectedBefore = (await state()).metrics.A.infected;
   await page.keyboard.press('Enter');
   assert.notEqual((await state()).metrics.A.infected, infectedBefore);
+  const focused = await state();
+  assert.ok(focused.selectedNodeId !== null);
+  assert.ok(focused.focusNeighborIds.length > 0);
+  assert.equal(focused.focusNodeCount, focused.focusNeighborIds.length + 1);
+  assert.equal(focused.renderedFocusEdges, focused.focusNeighborIds.length);
+  assert.equal(focused.totalFocusEdges, focused.focusNeighborIds.length);
+  await page.locator('.scene-card').screenshot({ path: path.join(outputDir, 'focused-subnetwork.jpg'), type: 'jpeg', quality: 90 });
+  await page.keyboard.press('Escape');
+  assert.equal((await state()).selectedNodeId, null);
+  assert.equal((await state()).focusNodeCount, 0);
+  assert.equal((await state()).renderedFocusEdges, 0);
+  await page.mouse.click(focused.selectedScreenPoint.x, focused.selectedScreenPoint.y);
+  assert.equal((await state()).selectedNodeId, focused.selectedNodeId);
+  assert.equal((await state()).renderedFocusEdges, focused.renderedFocusEdges);
+  const canvasBounds = await page.locator('#sceneContainer canvas').boundingBox();
+  await page.mouse.click(canvasBounds.x + 8, canvasBounds.y + 8);
+  assert.equal((await state()).selectedNodeId, null);
+  await page.mouse.click(focused.selectedScreenPoint.x, focused.selectedScreenPoint.y);
+  assert.equal((await state()).selectedNodeId, focused.selectedNodeId);
+  await page.locator('#clearSelectionBtn').click();
+  assert.equal((await state()).selectedNodeId, null);
+  results.subnetworkFocus = true;
   results.keyboardAndSeedEditing = true;
   await page.locator('#resetBtn').click();
 
@@ -95,12 +119,57 @@ try {
   await page.locator('#speedSelect').selectOption('1');
 
   await page.locator('#openExperimentBtn').click();
+  assert.equal(await page.locator('#experimentRuns').inputValue(), '30');
+  assert.equal(await page.locator('#experimentSteps').inputValue(), '8');
   await page.locator('#runExperimentBtn').click();
   await page.locator('#experimentResults').waitFor({ state: 'visible', timeout: 60000 });
   assert.ok((await page.locator('#replicateMeans').textContent()).includes('/'));
   assert.equal(await page.locator('#replicateChart').isVisible(), true);
   await page.locator('#experimentDialog .dialog-close').first().click();
   results.repeatedExperiment = true;
+
+  await page.locator('#openExperimentBtn').click();
+  await page.locator('#experimentRuns').fill('101');
+  await page.locator('#experimentRuns').press('Tab');
+  await page.locator('#experimentSteps').fill('501');
+  await page.locator('#experimentSteps').press('Tab');
+  assert.equal(await page.locator('#experimentRuns').inputValue(), '100');
+  assert.equal(await page.locator('#experimentSteps').inputValue(), '500');
+  await page.locator('#experimentRuns').fill('3');
+  await page.locator('#experimentRuns').press('Tab');
+  await page.locator('#experimentSteps').fill('5');
+  await page.locator('#experimentSteps').press('Tab');
+  assert.ok((await page.locator('#experimentSetup').textContent()).includes('3 replicates · 5 steps'));
+  await page.locator('#runExperimentBtn').click();
+  await page.locator('#experimentResults').waitFor({ state: 'visible', timeout: 60000 });
+  const experimentDownloadPromise = page.waitForEvent('download');
+  await page.locator('#downloadExperimentBtn').click();
+  const experimentDownload = await experimentDownloadPromise;
+  const experimentState = await state();
+  assert.equal(experimentDownload.suggestedFilename(), `network-atlas-experiment-seed-${experimentState.seed}-3r-5s.json`);
+  const experiment = JSON.parse(await readFile(await experimentDownload.path(), 'utf8'));
+  assert.equal(experiment.format, 'network-atlas-repeated-experiment');
+  assert.equal(experiment.version, 1);
+  assert.ok(!Number.isNaN(Date.parse(experiment.exportedAt)));
+  assert.deepEqual(experiment.scenario.parameters, experimentState.params);
+  assert.equal(experiment.scenario.baseSeed, experimentState.seed);
+  assert.equal(experiment.design.replicates, 3);
+  assert.equal(experiment.design.stepsPerReplicate, 5);
+  assert.equal(experiment.replicates.length, 3);
+  assert.equal(new Set(experiment.replicates.map((replicate) => replicate.seed)).size, 3);
+  for (const replicate of experiment.replicates) {
+    assert.equal(replicate.finalMetrics.step, 5);
+    assert.equal(replicate.history.length, 6);
+    assert.equal(replicate.history[0].t, 0);
+    assert.equal(replicate.history[5].t, 5);
+    assert.ok(Array.isArray(replicate.initialInfectedIds));
+    assert.ok(Number.isFinite(replicate.finalRandomState));
+    assert.ok(Number.isFinite(replicate.finalMetrics.gap));
+  }
+  assert.ok(Number.isFinite(experiment.summary.meanGap));
+  await page.locator('#experimentDialog').screenshot({ path: path.join(outputDir, 'experiment-export.jpg'), type: 'jpeg', quality: 88 });
+  await page.locator('#experimentDialog .dialog-close').first().click();
+  results.experimentSettingsAndExport = true;
 
   await page.locator('[data-preset="random"]').click();
   assert.ok((await page.locator('#sceneScenario').textContent()).includes('Population-proportional'));
@@ -151,6 +220,10 @@ try {
   await page.locator('#sceneContainer canvas').focus();
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Enter');
+  assert.ok((await state()).renderedFrontierEdges <= (await state()).totalFocusEdges);
+  assert.equal((await state()).totalFrontierEdges, (await state()).metrics.discordantEdges);
+  await page.keyboard.press('Escape');
+  assert.equal((await state()).selectedNodeId, null);
   assert.equal((await state()).renderedFrontierEdges, (await state()).metrics.discordantEdges);
   await page.locator('#displayFrontier').uncheck();
   assert.equal((await state()).frontierEnabled, false);
@@ -199,6 +272,7 @@ try {
   assert.equal(scenario.version, 1);
   assert.ok(!Number.isNaN(Date.parse(scenario.exportedAt)));
   assert.equal(scenario.scenario.seed, current.seed);
+  assert.equal(scenario.scenario.maximumSteps, 500);
   assert.deepEqual(scenario.scenario.parameters, current.params);
   assert.equal(scenario.current.step, current.step);
   assert.equal(scenario.current.randomState, current.randomState);
@@ -269,6 +343,13 @@ try {
   await mobile.locator('#stepBtn').click();
   await mobile.waitForFunction(() => window.__SIM_STATE__().step === 1);
   results.mobileStepControl = true;
+  await mobile.locator('#sceneContainer canvas').focus();
+  await mobile.keyboard.press('ArrowRight');
+  assert.ok((await mobile.evaluate(() => window.__SIM_STATE__().focusNodeCount)) > 0);
+  await mobile.locator('.scene-card').screenshot({ path: path.join(outputDir, 'mobile-focused-subnetwork.jpg'), type: 'jpeg', quality: 88 });
+  await mobile.locator('#clearSelectionBtn').click();
+  assert.equal(await mobile.evaluate(() => window.__SIM_STATE__().selectedNodeId), null);
+  results.mobileSubnetworkFocus = true;
   await mobile.locator('.control-section summary').filter({ hasText: '3D display' }).click();
   await mobile.locator('#crossInfo').click();
   await mobile.locator('#tipCross').waitFor({ state: 'visible' });
@@ -276,6 +357,13 @@ try {
   assert.equal(await mobile.locator('#displayCross').isChecked(), true);
   await mobile.locator('.control-panel').screenshot({ path: path.join(outputDir, 'mobile-display-help.jpg'), type: 'jpeg', quality: 88 });
   results.mobileDisplayHelp = true;
+  await mobile.locator('#openExperimentBtn').click();
+  await mobile.locator('#experimentDialog').waitFor({ state: 'visible' });
+  assert.equal(await mobile.locator('#experimentRuns').inputValue(), '30');
+  assert.equal(await mobile.locator('#experimentSteps').inputValue(), '8');
+  await mobile.locator('#experimentDialog').screenshot({ path: path.join(outputDir, 'mobile-experiment-controls.jpg'), type: 'jpeg', quality: 88 });
+  await mobile.locator('#experimentDialog .dialog-close').first().click();
+  results.mobileExperimentControls = true;
   await mobile.close();
 
   assert.deepEqual(consoleErrors, [], `Console errors: ${consoleErrors.join('\n')}`);

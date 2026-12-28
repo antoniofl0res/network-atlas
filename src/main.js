@@ -39,6 +39,7 @@ const state = {
   lesson: 0,
   worker: null,
   replicateChart: null,
+  lastExperimentResult: null,
 };
 delete state.params.label;
 
@@ -89,10 +90,11 @@ const trajectoryChart = new Chart($('trajectoryChart'), {
 function initScene() {
   try {
     state.scene = new NetworkScene($('sceneContainer'), {
-      onSelect: (node) => selectNode(node.id),
+      onSelect: (node) => node ? selectNode(node.id) : clearSelection(),
       onHover: showNodeTooltip,
       onCycle: cycleSelected,
       onToggle: toggleSelectedInfection,
+      onClear: clearSelection,
       onStats: (stats) => {
         const frontier = stats.frontierEnabled ? ` · ${stats.frontierEdges} frontier ties` : '';
         $('renderStats').textContent = `${stats.nodes} nodes · ${stats.visualEdges} rendered ties${frontier} · ${stats.calls} draw calls`;
@@ -207,6 +209,13 @@ function selectNode(nodeId) {
   updatePersonPanel();
 }
 
+function clearSelection() {
+  if (!state.network) return;
+  state.selectedId = null;
+  state.scene?.setSelected(null);
+  updatePersonPanel();
+}
+
 function cycleSelected(direction) {
   if (!state.network) return;
   const count = state.network.nodes.length;
@@ -218,8 +227,13 @@ function updatePersonPanel() {
   const node = state.network?.nodes[state.selectedId];
   $('personEmpty').classList.toggle('hidden', Boolean(node));
   $('personDetails').classList.toggle('hidden', !node);
-  if (!node) return;
+  const navigation = $('sceneNavigation').querySelector('span');
+  if (!node) {
+    navigation.textContent = 'Drag to orbit · Scroll to zoom · Click a person to inspect';
+    return;
+  }
   const localIndex = state.network.nodes.filter((candidate) => candidate.group === node.group).indexOf(node) + 1;
+  navigation.textContent = `Focused: ${node.group}-${localIndex} + ${node.neighbors.length} contacts · Click empty space to clear`;
   $('personShape').className = `shape ${node.group === 'A' ? 'shape-circle' : 'shape-square'}`;
   $('personName').textContent = `Person ${node.group}-${localIndex}`;
   $('personStatus').textContent = !node.infected ? 'Susceptible' : node.initial ? 'Initially infected' : `Infected at step ${node.infectedAt}`;
@@ -522,10 +536,40 @@ function showToast(message) {
   toastTimer = setTimeout(() => $('toast').classList.remove('visible'), 2800);
 }
 
+function getExperimentSettings() {
+  return {
+    runs: clamp(Math.round(Number($('experimentRuns').value) || 30), 1, 100),
+    steps: clamp(Math.round(Number($('experimentSteps').value) || 8), 1, 500),
+  };
+}
+
+function updateExperimentSetup() {
+  const { runs, steps } = getExperimentSettings();
+  $('experimentSetup').textContent = `${$('sceneScenario').textContent} · seed ${state.seed} · ${runs} replicates · ${steps} steps`;
+  $('runExperimentBtn').querySelector('span').textContent = `Run ${runs} replicates · ${steps} steps`;
+}
+
+function resetExperimentResults() {
+  state.lastExperimentResult = null;
+  $('experimentResults').classList.add('hidden');
+  $('experimentEmpty').classList.remove('hidden');
+  $('experimentProgress').classList.add('hidden');
+}
+
+function changeExperimentSettings() {
+  const { runs, steps } = getExperimentSettings();
+  $('experimentRuns').value = runs;
+  $('experimentSteps').value = steps;
+  resetExperimentResults();
+  updateExperimentSetup();
+}
+
 function openDialog(dialog) {
   stopPlayback();
   if (dialog.id === 'experimentDialog') {
-    $('experimentSetup').textContent = `${$('sceneScenario').textContent} · seed ${state.seed} · 30 replicates · 8 steps`;
+    const result = state.lastExperimentResult;
+    if (result && (result.baseSeed !== state.seed || JSON.stringify(result.params) !== JSON.stringify(state.params))) resetExperimentResults();
+    updateExperimentSetup();
   }
   dialog.showModal();
 }
@@ -537,18 +581,23 @@ function closeDialog(dialog) {
 
 function runExperiment() {
   cancelExperiment();
-  const runs = 30;
+  const { runs, steps } = getExperimentSettings();
+  $('experimentRuns').value = runs;
+  $('experimentSteps').value = steps;
+  updateExperimentSetup();
+  resetExperimentResults();
   $('runExperimentBtn').disabled = true;
+  $('experimentRuns').disabled = true;
+  $('experimentSteps').disabled = true;
   $('experimentEmpty').classList.add('hidden');
-  $('experimentResults').classList.add('hidden');
   $('experimentProgress').classList.remove('hidden');
   $('experimentProgressBar').style.width = '0%';
   $('experimentProgressLabel').textContent = `Running 0 of ${runs}`;
   state.worker = new Worker(new URL('./experiment-worker.js', import.meta.url), { type: 'module' });
   state.worker.onmessage = (event) => {
     if (event.data.type === 'progress') {
-      $('experimentProgressLabel').textContent = `Running ${event.data.completed} of ${runs}`;
-      $('experimentProgressBar').style.width = `${(event.data.completed / runs) * 100}%`;
+      $('experimentProgressLabel').textContent = `Running ${event.data.completed} of ${event.data.total}`;
+      $('experimentProgressBar').style.width = `${(event.data.completed / event.data.total) * 100}%`;
     } else if (event.data.type === 'result') {
       showExperimentResults(event.data);
       cancelExperiment();
@@ -561,13 +610,20 @@ function runExperiment() {
     $('experimentProgress').classList.add('hidden');
     cancelExperiment();
   };
-  state.worker.postMessage({ params: state.params, seed: state.seed, runs, steps: 8 });
+  state.worker.postMessage({ params: state.params, seed: state.seed, runs, steps });
 }
 
 function cancelExperiment() {
+  const wasRunning = Boolean(state.worker);
   if (state.worker) state.worker.terminate();
   state.worker = null;
   $('runExperimentBtn').disabled = false;
+  $('experimentRuns').disabled = false;
+  $('experimentSteps').disabled = false;
+  if (wasRunning) {
+    $('experimentProgress').classList.add('hidden');
+    if (!state.lastExperimentResult) $('experimentEmpty').classList.remove('hidden');
+  }
 }
 
 function quantile(sorted, q) {
@@ -577,11 +633,15 @@ function quantile(sorted, q) {
   return sorted[base + 1] !== undefined ? sorted[base] + rest * (sorted[base + 1] - sorted[base]) : sorted[base];
 }
 
+function mean(values) {
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+
 function showExperimentResults(result) {
+  state.lastExperimentResult = result;
   $('experimentProgress').classList.add('hidden');
   $('experimentResults').classList.remove('hidden');
   const sorted = [...result.gaps].sort((a, b) => a - b);
-  const mean = (values) => values.reduce((sum, value) => sum + value, 0) / values.length;
   const low = quantile(sorted, 0.05);
   const high = quantile(sorted, 0.95);
   $('replicateGap').textContent = signedPP(mean(result.gaps));
@@ -610,6 +670,40 @@ function showExperimentResults(result) {
   });
 }
 
+function downloadExperimentJSON() {
+  const result = state.lastExperimentResult;
+  if (!result) return;
+  const sorted = [...result.gaps].sort((a, b) => a - b);
+  const payload = {
+    format: 'network-atlas-repeated-experiment',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    scenario: {
+      name: $('sceneScenario').textContent,
+      baseSeed: result.baseSeed,
+      parameters: { ...result.params },
+    },
+    design: {
+      replicates: result.replicates.length,
+      stepsPerReplicate: result.steps,
+      seedIncrement: 9973,
+      note: 'Variation across stochastic model runs; not a causal confidence interval.',
+    },
+    summary: {
+      meanGap: mean(result.gaps),
+      gapQuantile05: quantile(sorted, 0.05),
+      gapQuantile95: quantile(sorted, 0.95),
+      meanFinalA: mean(result.finalA),
+      meanFinalB: mean(result.finalB),
+      elapsedMilliseconds: result.elapsed,
+    },
+    replicates: result.replicates,
+  };
+  const blob = new Blob([`${JSON.stringify(payload)}\n`], { type: 'application/json;charset=utf-8' });
+  downloadBlob(blob, `network-atlas-experiment-seed-${result.baseSeed}-${result.replicates.length}r-${result.steps}s.json`);
+  showToast(`Downloaded ${result.replicates.length} replicates with ${result.steps} steps each.`);
+}
+
 // Controls
 for (const key of paramsKeys) $(`slider${key.toUpperCase()}`).addEventListener('input', handleSlider);
 document.querySelectorAll('[data-preset]').forEach((button) => button.addEventListener('click', () => applyPreset(button.dataset.preset)));
@@ -627,13 +721,17 @@ $('resetBtn').addEventListener('click', resetSimulation);
 $('newNetworkBtn').addEventListener('click', () => { state.seed = state.seed % 999999 + 1; rebuildNetwork({ notify: true }); });
 $('seedInput').addEventListener('change', () => { state.seed = clamp(Number.parseInt($('seedInput').value, 10) || 1, 1, 999999); rebuildNetwork(); });
 $('resetViewBtn').addEventListener('click', () => state.scene?.resetView());
-$('sceneHelpBtn').addEventListener('click', () => showToast('Drag to orbit, scroll or pinch to zoom. Focus the scene and use arrow keys to select; Enter edits at step 0.'));
+$('sceneHelpBtn').addEventListener('click', () => showToast('Drag to orbit, scroll or pinch to zoom. Click a person to focus their direct contacts; click empty space to clear. Arrow keys select, Enter edits at step 0, and Escape clears focus.'));
 $('toggleInfectionBtn').addEventListener('click', toggleSelectedInfection);
+$('clearSelectionBtn').addEventListener('click', clearSelection);
 $('downloadBtn').addEventListener('click', downloadCSV);
 $('downloadScenarioBtn').addEventListener('click', downloadScenario);
 $('openModelBtn').addEventListener('click', () => openDialog($('modelDialog')));
 $('openExperimentBtn').addEventListener('click', () => openDialog($('experimentDialog')));
 $('runExperimentBtn').addEventListener('click', runExperiment);
+$('experimentRuns').addEventListener('change', changeExperimentSettings);
+$('experimentSteps').addEventListener('change', changeExperimentSettings);
+$('downloadExperimentBtn').addEventListener('click', downloadExperimentJSON);
 $('speedSelect').addEventListener('change', schedulePlayback);
 for (const [id, key] of [['displayCross', 'cross'], ['displayGlow', 'glow'], ['displayLabels', 'labels'], ['displayFrontier', 'frontier'], ['displayRotate', 'autoRotate']]) {
   $(id).addEventListener('change', (event) => {
@@ -662,6 +760,9 @@ window.__SIM_STATE__ = () => ({
   initialInfectedIds: state.network.nodes.filter((node) => node.initial).map((node) => node.id),
   metrics: getMetrics(state.network),
   frontierEnabled: state.scene?.display.frontier ?? false,
-  renderedFrontierEdges: state.scene?.frontierCount ?? 0,
+  renderedFrontierEdges: state.scene?.frontierVisibleCount ?? 0,
+  totalFrontierEdges: state.scene?.frontierCount ?? 0,
+  ...(state.scene?.getFocusStats() || { selectedNodeId: null, focusNodeCount: 0, focusNeighborIds: [], renderedFocusEdges: 0, totalFocusEdges: 0 }),
+  selectedScreenPoint: state.scene?.getScreenPosition(state.selectedId) ?? null,
   playing: state.playing,
 });

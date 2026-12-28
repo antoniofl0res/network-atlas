@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PRESETS, buildNetwork, stepOutbreak, resetOutbreak, getMetrics,
+  PRESETS, MAX_STEPS, buildNetwork, stepOutbreak, resetOutbreak, getMetrics,
   toggleInitialInfection, balanceMixing, meanField, log10ToProbability,
   probabilityToLog10, formatProbability, mulberry32, binomialDegree,
 } from '../src/model.js';
@@ -178,4 +178,13 @@ test('cumulative metrics exclude initial infections', () => {
   const after = getMetrics(network);
   assert.ok(after.A.cumulativeRate >= 0 && after.A.cumulativeRate <= 1);
   assert.ok(after.B.cumulativeRate >= 0 && after.B.cumulativeRate <= 1);
+});
+
+
+test('main outbreak supports exactly 500 synchronous steps', () => {
+  assert.equal(MAX_STEPS, 500);
+  const network = buildNetwork({ ...PRESETS.equal, nA: 50, nB: 50, cA: 0, cB: 0 }, 5150);
+  for (let step = 0; step < MAX_STEPS; step += 1) stepOutbreak(network);
+  assert.equal(network.step, 500);
+  assert.equal(network.history.length, 501);
 });

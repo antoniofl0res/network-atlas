@@ -102,9 +102,9 @@
               <div class="dual-inputs"><input id="sliderCA" data-param="cA" type="range" min="0" max="1" step="0.01" value="0.12" aria-label="Group A initial infection share"><input id="sliderCB" data-param="cB" type="range" min="0" max="1" step="0.01" value="0.32" aria-label="Group B initial infection share"></div>
             </div>
             <div class="dual-control">
-              <div class="control-label"><label>Transmission per contact <span class="formula">p<sub>g</sub></span></label><span class="control-hint">log₁₀(%) scale</span></div>
+              <div class="control-label"><label>Per-contact acquisition risk <span class="formula">p<sub>g</sub></span></label><span class="control-hint">log₁₀(%) scale</span></div>
               <div class="dual-values"><output id="valPA" for="sliderPA">12%</output><output id="valPB" for="sliderPB">12%</output></div>
-              <div class="dual-inputs"><input id="sliderPA" data-param="pA" data-log-probability="true" type="range" min="-2" max="2" step="0.05" value="1.08" aria-label="Group A transmission probability per infectious contact, logarithmic scale"><input id="sliderPB" data-param="pB" data-log-probability="true" type="range" min="-2" max="2" step="0.05" value="1.08" aria-label="Group B transmission probability per infectious contact, logarithmic scale"></div>
+              <div class="dual-inputs"><input id="sliderPA" data-param="pA" data-log-probability="true" type="range" min="-2" max="2" step="0.05" value="1.08" aria-label="Group A susceptible person's acquisition probability per infectious contact, logarithmic scale"><input id="sliderPB" data-param="pB" data-log-probability="true" type="range" min="-2" max="2" step="0.05" value="1.08" aria-label="Group B susceptible person's acquisition probability per infectious contact, logarithmic scale"></div>
               <div class="range-scale" aria-hidden="true"><span>0.01%</span><span>0.1%</span><span>1%</span><span>10%</span><span>100%</span></div>
             </div>
           </div>
@@ -182,7 +182,7 @@
             <button class="button button-secondary" id="stepBtn" type="button"><i data-lucide="step-forward"></i><span>Step</span></button>
             <button class="button button-quiet" id="resetBtn" type="button"><i data-lucide="rotate-ccw"></i><span>Reset</span></button>
           </div>
-          <div class="timeline-status"><span id="stepLabel">Step 0 of 250</span><div class="step-track"><span id="stepProgress"></span></div></div>
+          <div class="timeline-status"><span id="stepLabel">Step 0 of 500</span><div class="step-track"><span id="stepProgress"></span></div></div>
           <label class="speed-control" for="speedSelect">Speed<select id="speedSelect"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
         </div>
 
@@ -233,6 +233,7 @@
             <dl><div><dt>Contacts · actual / target</dt><dd id="personDegree">0 / 0</dd></div><div><dt>Infectious contacts</dt><dd id="personInfectious">0</dd></div><div><dt>Exposure</dt><dd id="personExposure">0%</dd></div><div><dt>Chance next step</dt><dd id="personRisk">0%</dd></div></dl>
             <button class="button button-secondary full" id="toggleInfectionBtn" type="button"><i data-lucide="plus"></i><span>Toggle initial infection</span></button>
             <small id="toggleHint">Available at t = 0. Reset the outbreak to edit initial infections.</small>
+            <button class="button button-secondary full" id="clearSelectionBtn" type="button"><i data-lucide="network"></i><span>Show full network</span></button>
           </div>
         </section>
       </aside>
@@ -244,7 +245,7 @@
   <dialog id="modelDialog" class="modal">
     <div class="modal-header"><div><span class="section-kicker">Read before interpreting</span><h2>Model & assumptions</h2></div><button class="icon-button dialog-close" type="button" aria-label="Close model notes"><i data-lucide="x"></i></button></div>
     <div class="modal-body model-notes">
-      <section><h3>What one step means</h3><p>At each synchronous step, every susceptible person draws one independent transmission chance for each infectious contact. New cases become infectious in the next step. Infected people remain infectious; this is an SI model with no recovery or removal.</p><div class="equation">P(infection) = 1 − (1 − p<sub>g</sub>)<sup>m</sup><span>m = number of infectious contacts</span></div></section>
+      <section><h3>What one step means</h3><p>At each synchronous step, every susceptible person draws one independent acquisition chance for each infectious contact, using the susceptible recipient’s p<sub>g</sub>. New cases become infectious in the next step. Infected people remain infectious; this is an SI model with no recovery or removal.</p><div class="equation">P(infection) = 1 − (1 − p<sub>g</sub>)<sup>m</sup><span>m = number of infectious contacts</span></div></section>
       <section><h3>How the network is built</h3><p>Each person independently draws a target degree from Binomial(4k, 0.25), so targets vary within a group, range from 0 to 4k, and have expectation k. Half-links are paired within and between groups without checking every possible pair. Duplicate links and self-links are rejected, so realized degree and mixing can differ from the sampled targets, especially in small, dense populations. Cross-group links are reciprocal.</p><div class="equation">K<sub>g</sub> ~ Binomial(4k<sub>g</sub>, 0.25) · E[K<sub>g</sub>] = k<sub>g</sub><span>n<sub>A</sub>k<sub>A</sub>(1 − s<sub>A</sub>) ≈ n<sub>B</sub>k<sub>B</sub>(1 − s<sub>B</sub>) balances requested cross-group volume in expectation.</span></div></section>
       <section><h3>Theory versus observation</h3><p>The mean-field value treats each contact as an independent draw from the initial group prevalence. The live network instead uses actual neighbors and current infections. One-step mean-field risk and cumulative observed infection are different quantities and should not be expected to match exactly.</p><div class="equation">e<sub>g</sub> = s<sub>g</sub>c<sub>g</sub> + (1 − s<sub>g</sub>)c<sub>−g</sub><span>P ≈ 1 − (1 − p<sub>g</sub>e<sub>g</sub>)<sup>k<sub>g</sub></sup></span></div></section>
       <section><h3>Limits for learning and inference</h3><ul><li>Group labels represent categories in a model, not biological attributes.</li><li>A raw group gap describes an outcome; it does not identify its cause.</li><li>Outcomes on a contact network are dependent. Ordinary individual-level confidence intervals can be misleading.</li><li>This prototype omits recovery, changing contacts, vaccination, testing, and intervention behavior.</li></ul></section>
@@ -255,15 +256,20 @@
   <dialog id="experimentDialog" class="modal experiment-modal">
     <div class="modal-header"><div><span class="section-kicker">Controlled replication</span><h2>Repeat this experiment</h2></div><button class="icon-button dialog-close" type="button" aria-label="Close repeated experiment"><i data-lucide="x"></i></button></div>
     <div class="modal-body">
-      <p>Run the current settings with 30 different network-and-outbreak seeds. Each replicate lasts 8 steps. The distribution shows variation across runs, not a causal confidence interval.</p>
+      <p>Run the current settings with different network-and-outbreak seeds. Choose the number of replicates and steps per replicate. The distribution shows variation across runs, not a causal confidence interval.</p>
+      <div class="experiment-controls">
+        <label for="experimentRuns">Replicates <span>1–100</span><input id="experimentRuns" type="number" min="1" max="100" step="1" value="30" inputmode="numeric"></label>
+        <label for="experimentSteps">Steps per replicate <span>1–500</span><input id="experimentSteps" type="number" min="1" max="500" step="1" value="8" inputmode="numeric"></label>
+      </div>
       <div class="experiment-summary" id="experimentSetup">Current scenario · 30 replicates · 8 steps</div>
-      <button class="button button-primary" id="runExperimentBtn" type="button"><i data-lucide="flask-conical"></i><span>Run 30 replicates</span></button>
+      <button class="button button-primary" id="runExperimentBtn" type="button"><i data-lucide="flask-conical"></i><span>Run 30 replicates · 8 steps</span></button>
       <div class="experiment-progress hidden" id="experimentProgress"><div><span id="experimentProgressLabel">Running 0 of 30</span><span>Computing in the background</span></div><div><span id="experimentProgressBar"></span></div></div>
       <div id="experimentEmpty" class="experiment-empty"><i data-lucide="bar-chart-3"></i><p>Your repeated-run distribution will appear here.</p></div>
       <div id="experimentResults" class="experiment-results hidden">
         <div class="replicate-metrics"><div><span>Mean gap</span><strong id="replicateGap">0 pp</strong></div><div><span>Middle 90% of runs</span><strong id="replicateInterval">0 to 0 pp</strong></div><div><span>Mean A / B</span><strong id="replicateMeans">0% / 0%</strong></div></div>
         <div class="histogram-wrap"><canvas id="replicateChart" role="img" aria-label="Histogram of infection gaps across repeated simulation runs"></canvas></div>
         <p id="replicateInterpretation"></p>
+        <button class="button button-secondary full" id="downloadExperimentBtn" type="button"><i data-lucide="file-json"></i><span>Download all results (JSON)</span></button>
       </div>
     </div>
   </dialog>

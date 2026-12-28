@@ -1,21 +1,46 @@
 import { buildNetwork, stepOutbreak, getMetrics } from './model.js';
 
 self.onmessage = (event) => {
-  const { params, seed, runs = 30, steps = 8 } = event.data;
+  const { params, seed } = event.data;
+  const runs = Math.min(100, Math.max(1, Math.round(Number(event.data.runs) || 30)));
+  const steps = Math.min(500, Math.max(1, Math.round(Number(event.data.steps) || 8)));
   const gaps = [];
   const finalA = [];
   const finalB = [];
+  const replicates = [];
   const started = performance.now();
 
   for (let run = 0; run < runs; run += 1) {
-    const network = buildNetwork(params, (seed + run * 9973) % 2147483647);
+    const replicateSeed = (seed + run * 9973) % 2147483647;
+    const network = buildNetwork(params, replicateSeed);
+    const initialInfectedIds = network.nodes.filter((node) => node.initial).map((node) => node.id);
     for (let step = 0; step < steps; step += 1) stepOutbreak(network);
-    const metrics = getMetrics(network);
-    gaps.push(metrics.gap);
-    finalA.push(metrics.A.cumulativeRate);
-    finalB.push(metrics.B.cumulativeRate);
-    self.postMessage({ type: 'progress', completed: run + 1 });
+    const finalMetrics = getMetrics(network);
+    gaps.push(finalMetrics.gap);
+    finalA.push(finalMetrics.A.cumulativeRate);
+    finalB.push(finalMetrics.B.cumulativeRate);
+    replicates.push({
+      replicate: run + 1,
+      seed: replicateSeed,
+      initialRandomState: network.randomState,
+      finalRandomState: network.random.getState(),
+      initialInfectedIds,
+      finalMetrics,
+      unmatchedPairings: network.unmatched,
+      history: network.history.map((point) => ({ ...point })),
+    });
+    self.postMessage({ type: 'progress', completed: run + 1, total: runs });
   }
 
-  self.postMessage({ type: 'result', gaps, finalA, finalB, elapsed: performance.now() - started });
+  self.postMessage({
+    type: 'result',
+    baseSeed: seed,
+    params: { ...params },
+    steps,
+    replicates,
+    gaps,
+    finalA,
+    finalB,
+    elapsed: performance.now() - started,
+  });
 };
