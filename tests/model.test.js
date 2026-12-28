@@ -188,3 +188,19 @@ test('main outbreak supports exactly 500 synchronous steps', () => {
   assert.equal(network.step, 500);
   assert.equal(network.history.length, 501);
 });
+
+test('minimum-size network supports 10 people per group and 100:1 group ratio', () => {
+  const small = buildNetwork(balanceMixing({ ...PRESETS.equal, nA: 10, nB: 10, kA: 4, kB: 4, cA: 0.2, cB: 0.2 }, 'A'), 271828);
+  assert.equal(small.nodes.length, 20);
+  stepOutbreak(small);
+  const mSmall = getMetrics(small);
+  assert.ok(Number.isFinite(mSmall.gap));
+
+  const ratio = buildNetwork(balanceMixing({ ...PRESETS.minority, nA: 1000, nB: 10, sA: 0.99, kA: 6, kB: 12 }, 'A'), 271828);
+  assert.equal(ratio.nodes.length, 1010);
+  stepOutbreak(ratio);
+  const mRatio = getMetrics(ratio);
+  assert.equal(mRatio.A.n, 1000);
+  assert.equal(mRatio.B.n, 10);
+  assert.ok(Number.isFinite(mRatio.B.cumulativeRate));
+});

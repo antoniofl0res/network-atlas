@@ -230,6 +230,16 @@ try {
   const rExpRep = runCert(['certify-experiment-replay', expPath]);
   allOk &= assertGate('G7_EXP_REPLAY', rExpRep.status === 0 && rExpRep.stdout.startsWith('CERTIFIED: PASS'), `exit=${rExpRep.status} ${rExpRep.stdout.replace(/\n/g, ' | ')}`);
 
+  // Minimum population bound (n = 10, including 100:1 minority ratio 1000 vs 10)
+  const minRatioParams = { nA: 1000, nB: 10, sA: 0.99, sB: 0.50, cA: 0.01, cB: 0.10, kA: 6, kB: 12, pA: 0.05, pB: 0.10 };
+  const { payload: minRatioPayload } = buildScenarioPayload('Minority 100:1 boundary', minRatioParams, seed, 25);
+  const minRatioPath = path.join(TMP_DIR, 'boundary-1000-vs-10.json');
+  fs.writeFileSync(minRatioPath, JSON.stringify(minRatioPayload));
+  const rMinId = runCert(['certify-scenario', minRatioPath]);
+  allOk &= assertGate('G7_ID_1000_vs_10', rMinId.status === 0 && rMinId.stdout.startsWith('CERTIFIED: PASS'), `exit=${rMinId.status}`);
+  const rMinRep = runCert(['certify-replay', minRatioPath]);
+  allOk &= assertGate('G7_REPLAY_1000_vs_10', rMinRep.status === 0 && rMinRep.stdout.startsWith('CERTIFIED: PASS'), `exit=${rMinRep.status} ${rMinRep.stdout.replace(/\n/g, ' | ')}`);
+
   // Gate 8: adversarial injections (exit 1 + named violation)
   console.log('\n--- Gate 8: Adversarial Bug Injections (expect exit 1 + named tag) ---');
   function adv(name, cmd, file, content, tag) {
