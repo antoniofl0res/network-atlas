@@ -188,6 +188,13 @@ try {
     assert.equal(scenario.initialConditions.prevalence[group], initialCount / members.length);
     assert.equal(scenario.current.metrics[group].infected, members.filter((node) => node.infected).length);
   }
+  for (const node of scenario.network.nodes) {
+    assert.equal(node.degree, node.neighborIds.length);
+    assert.ok(Number.isInteger(node.degreeTarget));
+    assert.ok(node.degreeTarget >= 0 && node.degreeTarget <= 4 * scenario.scenario.parameters[`k${node.group}`]);
+    assert.ok(node.degree <= node.degreeTarget);
+  }
+  assert.ok(new Set(scenario.network.nodes.map((node) => node.degreeTarget)).size > 1);
   for (const edge of scenario.network.edges) {
     assert.equal(edge.length, 2);
     assert.ok(scenario.network.nodes[edge[0]]);

@@ -85,9 +85,10 @@
               <p class="feasibility" id="feasibilityNote">Cross-group ties are balanced automatically.</p>
             </div>
             <div class="dual-control">
-              <div class="control-label"><label>Contacts per person <span class="formula">k<sub>g</sub></span></label><span class="control-hint">Target average</span></div>
+              <div class="control-label"><label>Mean contacts per person <span class="formula">k<sub>g</sub></span></label><span class="control-hint">Binomial targets</span></div>
               <div class="dual-values"><output id="valKA" for="sliderKA">6</output><output id="valKB" for="sliderKB">6</output></div>
-              <div class="dual-inputs"><input id="sliderKA" data-param="kA" type="range" min="1" max="16" step="1" value="6" aria-label="Group A contacts per person"><input id="sliderKB" data-param="kB" type="range" min="1" max="16" step="1" value="6" aria-label="Group B contacts per person"></div>
+              <div class="dual-inputs"><input id="sliderKA" data-param="kA" type="range" min="1" max="16" step="1" value="6" aria-label="Group A mean target contacts per person"><input id="sliderKB" data-param="kB" type="range" min="1" max="16" step="1" value="6" aria-label="Group B mean target contacts per person"></div>
+              <p class="feasibility" id="degreeNote">Each person’s target degree is drawn independently from Binomial(4k, 0.25).</p>
             </div>
           </div>
         </details>
@@ -123,7 +124,7 @@
           <div><i data-lucide="sigma"></i><strong>Mean-field check</strong></div>
           <p>At t = 0, predicted infection chance:</p>
           <div class="mean-field-values"><span>A <strong id="theoryA">0%</strong></span><span>B <strong id="theoryB">0%</strong></span></div>
-          <small>This approximation uses target degrees and initial prevalence; the live risk uses the realized network.</small>
+          <small>This approximation uses mean target degrees and initial prevalence; the live risk uses each person’s realized contacts.</small>
         </div>
       </aside>
 
@@ -179,7 +180,7 @@
         <section class="panel lesson-card" aria-labelledby="lessonTitle">
           <div class="lesson-top"><span class="section-kicker">Guided investigation</span><div class="lesson-tabs" role="group" aria-label="Investigation selection"><button class="active" data-lesson="0" type="button" aria-label="Investigation 1">1</button><button data-lesson="1" type="button" aria-label="Investigation 2">2</button><button data-lesson="2" type="button" aria-label="Investigation 3">3</button></div></div>
           <h2 id="lessonTitle">Does where an outbreak starts matter?</h2>
-          <p id="lessonDescription">Both groups have the same contact count and per-contact transmission chance. Only their starting prevalence and mixing patterns differ.</p>
+          <p id="lessonDescription">Both groups have the same mean contact target and per-contact transmission chance. Individual target degrees vary; starting prevalence and mixing patterns also differ.</p>
           <div class="prediction-box" id="predictionBox">
             <strong id="predictionQuestion">After 8 steps, which group will have more new infections?</strong>
             <div class="prediction-options" role="group" aria-label="Your prediction">
@@ -206,7 +207,7 @@
           <div id="personEmpty" class="person-empty"><i data-lucide="mouse-pointer-2"></i><p>Select a sphere or cube in the 3D network. You can also focus the scene and use the arrow keys.</p></div>
           <div id="personDetails" class="person-details hidden">
             <div class="person-id"><span id="personShape" class="shape shape-circle"></span><strong id="personName">Person A-1</strong><span id="personStatus">Susceptible</span></div>
-            <dl><div><dt>Contacts</dt><dd id="personDegree">0</dd></div><div><dt>Infectious contacts</dt><dd id="personInfectious">0</dd></div><div><dt>Exposure</dt><dd id="personExposure">0%</dd></div><div><dt>Chance next step</dt><dd id="personRisk">0%</dd></div></dl>
+            <dl><div><dt>Contacts · actual / target</dt><dd id="personDegree">0 / 0</dd></div><div><dt>Infectious contacts</dt><dd id="personInfectious">0</dd></div><div><dt>Exposure</dt><dd id="personExposure">0%</dd></div><div><dt>Chance next step</dt><dd id="personRisk">0%</dd></div></dl>
             <button class="button button-secondary full" id="toggleInfectionBtn" type="button"><i data-lucide="plus"></i><span>Toggle initial infection</span></button>
             <small id="toggleHint">Available at t = 0. Reset the outbreak to edit initial infections.</small>
           </div>
@@ -221,7 +222,7 @@
     <div class="modal-header"><div><span class="section-kicker">Read before interpreting</span><h2>Model & assumptions</h2></div><button class="icon-button dialog-close" type="button" aria-label="Close model notes"><i data-lucide="x"></i></button></div>
     <div class="modal-body model-notes">
       <section><h3>What one step means</h3><p>At each synchronous step, every susceptible person draws one independent transmission chance for each infectious contact. New cases become infectious in the next step. Infected people remain infectious; this is an SI model with no recovery or removal.</p><div class="equation">P(infection) = 1 − (1 − p<sub>g</sub>)<sup>m</sup><span>m = number of infectious contacts</span></div></section>
-      <section><h3>How the network is built</h3><p>People have a target number of contacts. Half-links are paired within and between groups without checking every possible pair. Duplicate links and self-links are rejected, so realized degree and mixing can differ slightly from the sliders. Cross-group links are reciprocal.</p><div class="equation">n<sub>A</sub>k<sub>A</sub>(1 − s<sub>A</sub>) ≈ n<sub>B</sub>k<sub>B</sub>(1 − s<sub>B</sub>)<span>The interface balances the requested cross-group contact volume.</span></div></section>
+      <section><h3>How the network is built</h3><p>Each person independently draws a target degree from Binomial(4k, 0.25), so targets vary within a group, range from 0 to 4k, and have expectation k. Half-links are paired within and between groups without checking every possible pair. Duplicate links and self-links are rejected, so realized degree and mixing can differ from the sampled targets, especially in small, dense populations. Cross-group links are reciprocal.</p><div class="equation">K<sub>g</sub> ~ Binomial(4k<sub>g</sub>, 0.25) · E[K<sub>g</sub>] = k<sub>g</sub><span>n<sub>A</sub>k<sub>A</sub>(1 − s<sub>A</sub>) ≈ n<sub>B</sub>k<sub>B</sub>(1 − s<sub>B</sub>) balances requested cross-group volume in expectation.</span></div></section>
       <section><h3>Theory versus observation</h3><p>The mean-field value treats each contact as an independent draw from the initial group prevalence. The live network instead uses actual neighbors and current infections. One-step mean-field risk and cumulative observed infection are different quantities and should not be expected to match exactly.</p><div class="equation">e<sub>g</sub> = s<sub>g</sub>c<sub>g</sub> + (1 − s<sub>g</sub>)c<sub>−g</sub><span>P ≈ 1 − (1 − p<sub>g</sub>e<sub>g</sub>)<sup>k<sub>g</sub></sup></span></div></section>
       <section><h3>Limits for learning and inference</h3><ul><li>Group labels represent categories in a model, not biological attributes.</li><li>A raw group gap describes an outcome; it does not identify its cause.</li><li>Outcomes on a contact network are dependent. Ordinary individual-level confidence intervals can be misleading.</li><li>This prototype omits recovery, changing contacts, vaccination, testing, and intervention behavior.</li></ul></section>
     </div>

@@ -46,14 +46,14 @@ const lessons = [
   {
     preset: 'mixing',
     title: 'Does where an outbreak starts matter?',
-    description: 'Both groups have the same contact count and per-contact transmission chance. Only their starting prevalence and mixing patterns differ.',
+    description: 'Both groups have the same mean contact target and per-contact transmission chance. Individual target degrees vary; starting prevalence and mixing patterns also differ.',
     question: 'After 8 steps, which group will have more new infections?',
     prompt: '<strong>Try next:</strong> move Group A’s same-group ties toward random mixing. What changes, and what stays fixed?',
   },
   {
     preset: 'unequal',
     title: 'Contacts or transmission: which matters more?',
-    description: 'Group B has more contacts and a higher per-contact transmission chance. Separate these two mechanisms before explaining any outcome gap.',
+    description: 'Group B has a higher mean contact target and per-contact transmission chance. Individual target degrees vary in both groups; separate these mechanisms before explaining any outcome gap.',
     question: 'With different k and p, which group will have more new infections?',
     prompt: '<strong>Try next:</strong> make p equal while leaving k unequal. Then reverse the experiment. Isolate one mechanism at a time.',
   },
@@ -159,6 +159,7 @@ function updateUI() {
   $('metricEdges').textContent = m.crossEdges.toLocaleString();
   $('edgeRatio').textContent = `${m.withinEdges.toLocaleString()} within`;
   $('actualMixing').textContent = `${m.A.mixing.toFixed(2)} / ${m.B.mixing.toFixed(2)}`;
+  $('degreeNote').textContent = `Target ~ Binomial(4k, 0.25). Realized mean: A ${m.A.avgDegree.toFixed(1)} / B ${m.B.avgDegree.toFixed(1)}. Isolated: A ${m.A.isolated} / B ${m.B.isolated}.`;
   $('exposureA').textContent = percent(m.A.exposure);
   $('exposureB').textContent = percent(m.B.exposure);
   $('exposureBarA').style.width = `${Math.min(100, m.A.exposure * 100)}%`;
@@ -220,7 +221,7 @@ function updatePersonPanel() {
   $('personShape').className = `shape ${node.group === 'A' ? 'shape-circle' : 'shape-square'}`;
   $('personName').textContent = `Person ${node.group}-${localIndex}`;
   $('personStatus').textContent = !node.infected ? 'Susceptible' : node.initial ? 'Initially infected' : `Infected at step ${node.infectedAt}`;
-  $('personDegree').textContent = node.neighbors.length;
+  $('personDegree').textContent = `${node.neighbors.length} / ${node.degreeTarget}`;
   $('personInfectious').textContent = node.infectiousNeighbors;
   $('personExposure').textContent = percent(node.exposure);
   $('personRisk').textContent = node.infected ? '—' : formatProbability(node.risk);
@@ -476,6 +477,8 @@ function downloadScenario() {
         id: node.id,
         group: node.group,
         position: { ...node.position },
+        degreeTarget: node.degreeTarget,
+        degree: node.neighbors.length,
         neighborIds: node.neighbors.map((neighbor) => neighbor.id),
         infected: node.infected,
         initial: node.initial,

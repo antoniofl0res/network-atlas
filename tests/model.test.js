@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   PRESETS, buildNetwork, stepOutbreak, resetOutbreak, getMetrics,
   toggleInitialInfection, balanceMixing, meanField, log10ToProbability,
-  probabilityToLog10, formatProbability, mulberry32,
+  probabilityToLog10, formatProbability, mulberry32, binomialDegree,
 } from '../src/model.js';
 
 function edgeKey(edge) {
@@ -40,6 +40,32 @@ test('same seed reproduces the network and initial infections', () => {
   assert.deepEqual(first.edges.map(edgeKey), second.edges.map(edgeKey));
   assert.deepEqual(first.nodes.map((node) => node.initial), second.nodes.map((node) => node.initial));
   assert.deepEqual(first.nodes.map((node) => node.position), second.nodes.map((node) => node.position));
+  assert.deepEqual(first.nodes.map((node) => node.degreeTarget), second.nodes.map((node) => node.degreeTarget));
+});
+
+test('binomial degree sampler performs exactly 4k trials at p = 0.25', () => {
+  const draws = [0.24, 0.25, 0.249, 0.75, 0.01, 0.99, 0.25, 0.2];
+  let index = 0;
+  const random = () => draws[index++];
+  assert.equal(binomialDegree(2, random), 4);
+  assert.equal(index, 8);
+});
+
+test('individual degree targets vary around k and remain binomial-bounded', () => {
+  const network = buildNetwork(PRESETS.equal, 2468);
+  const targets = network.nodes.map((node) => node.degreeTarget);
+  assert.ok(new Set(targets).size > 3);
+  assert.ok(targets.some((degree) => degree < PRESETS.equal.kA));
+  assert.ok(targets.some((degree) => degree > PRESETS.equal.kA));
+  for (const node of network.nodes) {
+    assert.ok(node.degreeTarget >= 0 && node.degreeTarget <= 4 * PRESETS.equal.kA);
+    assert.ok(node.neighbors.length <= node.degreeTarget);
+  }
+  const mean = targets.reduce((sum, degree) => sum + degree, 0) / targets.length;
+  assert.ok(Math.abs(mean - PRESETS.equal.kA) < 0.5);
+  const metrics = getMetrics(network);
+  assert.equal(metrics.A.isolated, network.nodes.filter((node) => node.group === 'A' && node.neighbors.length === 0).length);
+  assert.equal(metrics.B.isolated, network.nodes.filter((node) => node.group === 'B' && node.neighbors.length === 0).length);
 });
 
 test('new cases become infectious only in the following synchronous step', () => {
@@ -112,7 +138,7 @@ test('log10 controls cover 0.01% to 100% with readable labels', () => {
   assert.equal(formatProbability(1), '100%');
 });
 
-test('maximum-size network supports 2,000 people and 16 contacts each', () => {
+test('maximum-size network supports 2,000 people and mean target degree 16', () => {
   const params = { ...PRESETS.equal, nA: 1000, nB: 1000, kA: 16, kB: 16 };
   const network = buildNetwork(params, 777);
   assert.equal(network.nodes.length, 2000);

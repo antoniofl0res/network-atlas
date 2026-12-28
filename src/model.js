@@ -131,25 +131,32 @@ function createPositions(nodes, random) {
   }
 }
 
+export function binomialDegree(k, random) {
+  let degree = 0;
+  for (let trial = 0; trial < 4 * k; trial += 1) {
+    if (random() < 0.25) degree += 1;
+  }
+  return degree;
+}
+
 export function buildNetwork(params, seed = 1) {
   const random = mulberry32(seed);
   const nodes = [];
   for (let i = 0; i < params.nA; i += 1) {
-    nodes.push({ id: i, group: 'A', degree: params.kA, neighbors: [], infected: false, initial: false, infectedAt: null, exposure: 0, infectiousNeighbors: 0, risk: 0 });
+    nodes.push({ id: i, group: 'A', degreeTarget: 0, neighbors: [], infected: false, initial: false, infectedAt: null, exposure: 0, infectiousNeighbors: 0, risk: 0 });
   }
   for (let i = 0; i < params.nB; i += 1) {
-    nodes.push({ id: params.nA + i, group: 'B', degree: params.kB, neighbors: [], infected: false, initial: false, infectedAt: null, exposure: 0, infectiousNeighbors: 0, risk: 0 });
+    nodes.push({ id: params.nA + i, group: 'B', degreeTarget: 0, neighbors: [], infected: false, initial: false, infectedAt: null, exposure: 0, infectiousNeighbors: 0, risk: 0 });
   }
 
-  const totals = [params.nA * params.kA, params.nB * params.kB];
-  if (totals[0] % 2 !== totals[1] % 2) {
-    const oddGroup = totals[0] % 2 ? 0 : 1;
-    const first = nodes.find((node) => node.group === (oddGroup === 0 ? 'A' : 'B'));
-    first.degree += 1;
-    totals[oddGroup] += 1;
-  }
-
-  const wantedCross = ((1 - params.sA) * params.nA * params.kA + (1 - params.sB) * params.nB * params.kB) / 2;
+  // Draw each target independently: K ~ Binomial(4k, 0.25), hence E[K] = k.
+  // Targets remain unchanged even when simple-graph constraints leave stubs unmatched.
+  for (const node of nodes) node.degreeTarget = binomialDegree(params[`k${node.group}`], random);
+  const totals = [
+    nodes.filter((node) => node.group === 'A').reduce((sum, node) => sum + node.degreeTarget, 0),
+    nodes.filter((node) => node.group === 'B').reduce((sum, node) => sum + node.degreeTarget, 0),
+  ];
+  const wantedCross = ((1 - params.sA) * totals[0] + (1 - params.sB) * totals[1]) / 2;
   let crossCount = clamp(Math.round(wantedCross), 0, Math.min(totals[0], totals[1]));
   if ((crossCount - totals[0]) % 2 !== 0) {
     const alternatives = [crossCount - 1, crossCount + 1].filter((value) => value >= 0 && value <= Math.min(totals[0], totals[1]));
@@ -164,13 +171,13 @@ export function buildNetwork(params, seed = 1) {
     let remaining = crossCount;
     for (const node of candidates) {
       if (remaining <= 0) break;
-      const assigned = Math.min(node.degree, Math.max(1, Math.round(remaining / Math.max(1, candidates.length / 3))));
+      const assigned = Math.min(node.degreeTarget, Math.max(1, Math.round(remaining / Math.max(1, candidates.length / 3))));
       for (let j = 0; j < assigned; j += 1) crossStubs[g].push(node);
       node.crossDegree = assigned;
       remaining -= assigned;
     }
     while (remaining > 0) {
-      const available = candidates.filter((node) => node.crossDegree < node.degree);
+      const available = candidates.filter((node) => node.crossDegree < node.degreeTarget);
       if (!available.length) break;
       const node = available[Math.floor(random() * available.length)];
       node.crossDegree += 1;
@@ -209,7 +216,7 @@ export function buildNetwork(params, seed = 1) {
   for (let g = 0; g < 2; g += 1) {
     const sameStubs = [];
     for (const node of groupNodes[g]) {
-      const sameDegree = Math.max(0, node.degree - node.crossDegree);
+      const sameDegree = Math.max(0, node.degreeTarget - node.crossDegree);
       for (let j = 0; j < sameDegree; j += 1) sameStubs.push(node);
     }
     unmatched += pairStubs(sameStubs, edges, edgeKeys, random);
@@ -318,6 +325,8 @@ export function getMetrics(network) {
       nextRisk: susceptible.length ? susceptible.reduce((sum, node) => sum + node.risk, 0) / susceptible.length : 0,
       exposure: susceptible.length ? susceptible.reduce((sum, node) => sum + node.exposure, 0) / susceptible.length : 0,
       avgDegree: nodes.length ? nodes.reduce((sum, node) => sum + node.neighbors.length, 0) / nodes.length : 0,
+      avgTargetDegree: nodes.length ? nodes.reduce((sum, node) => sum + node.degreeTarget, 0) / nodes.length : 0,
+      isolated: nodes.filter((node) => node.neighbors.length === 0).length,
       mixing: sameStubs + crossStubs ? sameStubs / (sameStubs + crossStubs) : 0,
     };
   }
