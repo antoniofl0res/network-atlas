@@ -10,30 +10,35 @@ export const DEFAULT_INTERVENTION = {
 };
 
 export const PRESETS = {
-  mixing: {
-    label: 'Different starting conditions',
-    nA: 420, nB: 140, sA: 0.90, sB: 0.70, cA: 0.12, cB: 0.32,
-    kA: 6, kB: 6, pA: 0.12, pB: 0.12, ...DEFAULT_INTERVENTION,
+  measlesPocket: {
+    label: 'Measles under-vaccinated pocket (SIR)',
+    nA: 800, nB: 200, sA: 0.95, sB: 0.80, cA: 0, cB: 0.01,
+    kA: 8, kB: 8, pA: 0.003, pB: 0.14,
+    ...DEFAULT_INTERVENTION, recoveryRate: 0.08,
   },
-  random: {
-    label: 'Population-proportional mixing',
-    nA: 420, nB: 140, sA: 0.75, sB: 0.25, cA: 0.12, cB: 0.32,
-    kA: 6, kB: 6, pA: 0.12, pB: 0.12, ...DEFAULT_INTERVENTION,
+  caregiverBridge: {
+    label: 'Respiratory caregiver–facility bridge (SIR)',
+    nA: 500, nB: 250, sA: 0.65, sB: 0.30, cA: 0.02, cB: 0,
+    kA: 6, kB: 6, pA: 0.045, pB: 0.06,
+    ...DEFAULT_INTERVENTION, recoveryRate: 0.08,
   },
-  unequal: {
-    label: 'Unequal contacts & transmission',
-    nA: 420, nB: 140, sA: 0.88, sB: 0.80, cA: 0.15, cB: 0.25,
-    kA: 5, kB: 9, pA: 0.06, pB: 0.24, ...DEFAULT_INTERVENTION,
+  mpoxTail: {
+    label: '2022 mpox extreme-activity tail (SIR)',
+    nA: 1000, nB: 100, sA: 0.97, sB: 0.95, cA: 0, cB: 0.03,
+    kA: 2, kB: 12, pA: 0.008, pB: 0.012,
+    ...DEFAULT_INTERVENTION, recoveryRate: 0.05,
+  },
+  hivCore: {
+    label: 'Concentrated HIV / STI core (SI)',
+    nA: 1000, nB: 100, sA: 0.92, sB: 0.80, cA: 0.005, cB: 0.05,
+    kA: 2, kB: 8, pA: 0.0005, pB: 0.002,
+    ...DEFAULT_INTERVENTION, recoveryRate: 0,
   },
   equal: {
-    label: 'Equal-parameter baseline',
-    nA: 420, nB: 140, sA: 0.90, sB: 0.70, cA: 0.15, cB: 0.15,
-    kA: 6, kB: 6, pA: 0.12, pB: 0.12, ...DEFAULT_INTERVENTION,
-  },
-  minority: {
-    label: 'High prevalence in a small group',
-    nA: 520, nB: 80, sA: 0.94, sB: 0.61, cA: 0.05, cB: 0.40,
-    kA: 6, kB: 6, pA: 0.12, pB: 0.12, ...DEFAULT_INTERVENTION,
+    label: 'Equal-parameter baseline (SI)',
+    nA: 420, nB: 140, sA: 0.90, sB: 0.70, cA: 0.02, cB: 0.02,
+    kA: 6, kB: 6, pA: 0.12, pB: 0.12,
+    ...DEFAULT_INTERVENTION, recoveryRate: 0,
   },
 };
 

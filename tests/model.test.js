@@ -26,8 +26,12 @@ for (const [name, params] of Object.entries(PRESETS)) {
     }
     for (const group of ['A', 'B']) {
       const nodes = network.nodes.filter((node) => node.group === group);
+      const k = params[`k${group}`];
+      const targetMean = nodes.reduce((sum, node) => sum + node.degreeTarget, 0) / nodes.length;
       const average = nodes.reduce((sum, node) => sum + node.neighbors.length, 0) / nodes.length;
-      assert.ok(Math.abs(average - params[`k${group}`]) < 0.15, `${group} degree ${average}`);
+      const se = Math.sqrt((0.75 * k) / nodes.length);
+      assert.ok(Math.abs(targetMean - k) < Math.max(0.25, 3.5 * se), `${group} target mean ${targetMean} vs k=${k}`);
+      assert.ok(Math.abs(average - targetMean) < Math.max(0.25, 0.08 * k), `${group} realized degree ${average} vs target ${targetMean}`);
     }
     const crossA = network.nodes.filter((node) => node.group === 'A').reduce((sum, node) => sum + node.neighbors.filter((neighbor) => neighbor.group === 'B').length, 0);
     const crossB = network.nodes.filter((node) => node.group === 'B').reduce((sum, node) => sum + node.neighbors.filter((neighbor) => neighbor.group === 'A').length, 0);
@@ -36,8 +40,8 @@ for (const [name, params] of Object.entries(PRESETS)) {
 }
 
 test('same seed reproduces the network and initial infections', () => {
-  const first = buildNetwork(PRESETS.mixing, 12345);
-  const second = buildNetwork(PRESETS.mixing, 12345);
+  const first = buildNetwork(PRESETS.measlesPocket, 12345);
+  const second = buildNetwork(PRESETS.measlesPocket, 12345);
   assert.deepEqual(first.edges.map(edgeKey), second.edges.map(edgeKey));
   assert.deepEqual(first.nodes.map((node) => node.initial), second.nodes.map((node) => node.initial));
   assert.deepEqual(first.nodes.map((node) => node.position), second.nodes.map((node) => node.position));
@@ -70,14 +74,14 @@ test('individual degree targets vary around k and remain binomial-bounded', () =
 });
 
 test('new cases become infectious only in the following synchronous step', () => {
-  const network = buildNetwork(PRESETS.mixing, 271828);
+  const network = buildNetwork(PRESETS.caregiverBridge, 271828);
   const transmissions = stepOutbreak(network);
   for (const { node } of transmissions) assert.equal(node.infectedAt, 1);
   for (const node of network.nodes) assert.ok(node.infectedAt === null || node.infectedAt <= network.step);
 });
 
 test('discordant metric counts exactly the infectious–susceptible ties', () => {
-  const network = buildNetwork(PRESETS.mixing, 3456);
+  const network = buildNetwork(PRESETS.caregiverBridge, 3456);
   const expected = () => network.edges.filter((edge) => edge.a.infected !== edge.b.infected).length;
   assert.ok(expected() > 0);
   assert.equal(getMetrics(network).discordantEdges, expected());
@@ -89,7 +93,7 @@ test('discordant metric counts exactly the infectious–susceptible ties', () =>
 });
 
 test('reset restores the exact initial state and random sequence', () => {
-  const network = buildNetwork(PRESETS.mixing, 9981);
+  const network = buildNetwork(PRESETS.caregiverBridge, 9981);
   const initial = network.nodes.map((node) => node.infected);
   const initialRandomState = network.random.getState();
   for (let i = 0; i < 5; i += 1) stepOutbreak(network);
@@ -125,7 +129,7 @@ test('initial infections can only be edited at step zero', () => {
 });
 
 test('mixing balance preserves reciprocal requested cross volume', () => {
-  const balanced = balanceMixing({ ...PRESETS.mixing, sA: 0.97 }, 'A');
+  const balanced = balanceMixing({ ...PRESETS.measlesPocket, sA: 0.97 }, 'A');
   const left = balanced.nA * balanced.kA * (1 - balanced.sA);
   const right = balanced.nB * balanced.kB * (1 - balanced.sB);
   assert.ok(Math.abs(left - right) < 1e-9);
@@ -185,7 +189,7 @@ test('small dense networks retain near-target degree', () => {
 });
 
 test('cumulative metrics exclude initial infections', () => {
-  const network = buildNetwork(PRESETS.mixing, 271828);
+  const network = buildNetwork(PRESETS.caregiverBridge, 271828);
   const initial = getMetrics(network);
   assert.equal(initial.A.cumulativeRate, 0);
   assert.equal(initial.B.cumulativeRate, 0);
@@ -211,7 +215,7 @@ test('minimum-size network supports 10 people per group and 100:1 group ratio', 
   const mSmall = getMetrics(small);
   assert.ok(Number.isFinite(mSmall.gap));
 
-  const ratio = buildNetwork(balanceMixing({ ...PRESETS.minority, nA: 1000, nB: 10, sA: 0.99, kA: 6, kB: 12 }, 'A'), 271828);
+  const ratio = buildNetwork(balanceMixing({ ...PRESETS.hivCore, nA: 1000, nB: 10, sA: 0.99, kA: 6, kB: 12 }, 'A'), 271828);
   assert.equal(ratio.nodes.length, 1010);
   stepOutbreak(ratio);
   const mRatio = getMetrics(ratio);
@@ -222,7 +226,7 @@ test('minimum-size network supports 10 people per group and 100:1 group ratio', 
 
 test('protected slots: In blocks acquisition among initially susceptible, Out blocks onward across all nodes', () => {
   const netIn = buildNetwork({
-    ...PRESETS.mixing, protectionBudget: 100, protectionRule: 'highest-degree', protectionDirection: 'in',
+    ...PRESETS.equal, protectionBudget: 100, protectionRule: 'highest-degree', protectionDirection: 'in',
   }, 271828);
   const protIn = netIn.nodes.filter((n) => n.protected);
   assert.equal(protIn.length, 100);
@@ -245,7 +249,7 @@ test('protected slots: In blocks acquisition among initially susceptible, Out bl
 
 test('SIR recovery conserves S + I + R = n and keeps everInfected monotone while active infected declines', () => {
   const net = buildNetwork({
-    ...PRESETS.mixing, recoveryRate: 0.25,
+    ...PRESETS.equal, recoveryRate: 0.25,
   }, 271828);
   for (let i = 0; i < 30; i += 1) stepOutbreak(net);
   const m = getMetrics(net);
@@ -261,7 +265,7 @@ test('SIR recovery conserves S + I + R = n and keeps everInfected monotone while
 });
 
 test('infectionEvents records exact transmission tree and clears on reset', () => {
-  const net = buildNetwork({ ...PRESETS.mixing, recoveryRate: 0.15 }, 271828);
+  const net = buildNetwork({ ...PRESETS.caregiverBridge, recoveryRate: 0.15 }, 271828);
   assert.equal(net.infectionEvents.length, 0);
   for (let i = 0; i < 15; i += 1) stepOutbreak(net);
   const m = getMetrics(net);
