@@ -597,9 +597,28 @@ function getExperimentSettings() {
   };
 }
 
+function getExperimentDescription() {
+  const value = $('experimentDescription').value.trim();
+  return value ? value : null;
+}
+
+function slugifyIdentifier(text) {
+  if (!text) return '';
+  return text
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+    .replace(/-+$/g, '');
+}
+
 function updateExperimentSetup() {
   const { runs, steps } = getExperimentSettings();
-  $('experimentSetup').textContent = `${$('sceneScenario').textContent} · seed ${state.seed} · ${runs} replicates · ${steps} steps`;
+  const description = getExperimentDescription();
+  const tag = description ? ` · ${description}` : '';
+  $('experimentSetup').textContent = `${$('sceneScenario').textContent}${tag} · seed ${state.seed} · ${runs} replicates · ${steps} steps`;
   $('runExperimentBtn').querySelector('span').textContent = `Run ${runs} replicates · ${steps} steps`;
 }
 
@@ -727,6 +746,8 @@ function showExperimentResults(result) {
 function downloadExperimentJSON() {
   const result = state.lastExperimentResult;
   if (!result) return;
+  const description = getExperimentDescription();
+  const slug = slugifyIdentifier(description);
   const sorted = [...result.gaps].sort((a, b) => a - b);
   const payload = {
     format: 'network-atlas-repeated-experiment',
@@ -734,6 +755,7 @@ function downloadExperimentJSON() {
     exportedAt: new Date().toISOString(),
     scenario: {
       name: $('sceneScenario').textContent,
+      description,
       baseSeed: result.baseSeed,
       parameters: { ...result.params },
     },
@@ -754,7 +776,8 @@ function downloadExperimentJSON() {
     replicates: result.replicates,
   };
   const blob = new Blob([`${JSON.stringify(payload)}\n`], { type: 'application/json;charset=utf-8' });
-  downloadBlob(blob, `network-atlas-experiment-seed-${result.baseSeed}-${result.replicates.length}r-${result.steps}s.json`);
+  const suffix = slug ? `-${slug}` : '';
+  downloadBlob(blob, `network-atlas-experiment-seed-${result.baseSeed}-${result.replicates.length}r-${result.steps}s${suffix}.json`);
   showToast(`Downloaded ${result.replicates.length} replicates with ${result.steps} steps each.`);
 }
 
@@ -809,6 +832,7 @@ $('openExperimentBtn').addEventListener('click', () => openDialog($('experimentD
 $('runExperimentBtn').addEventListener('click', runExperiment);
 $('experimentRuns').addEventListener('change', changeExperimentSettings);
 $('experimentSteps').addEventListener('change', changeExperimentSettings);
+$('experimentDescription').addEventListener('input', updateExperimentSetup);
 $('downloadExperimentBtn').addEventListener('click', downloadExperimentJSON);
 $('speedSelect').addEventListener('change', schedulePlayback);
 for (const [id, key] of [['displayCross', 'cross'], ['displayGlow', 'glow'], ['displayLabels', 'labels'], ['displayFrontier', 'frontier'], ['displayRotate', 'autoRotate']]) {

@@ -269,9 +269,11 @@ th { color: var(--ink-soft); font-weight: 800; }
 .equation { margin-top: 10px; padding: 12px 14px; border-radius: 9px; background: var(--scene); color: #e7f0ed; font-family: 'IBM Plex Mono', monospace; font-size: 13px; }
 .equation span { display: block; margin-top: 5px; color: #a9bfba; font-family: 'Manrope Variable', sans-serif; font-size: 10px; }
 .experiment-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0 12px; }
+.experiment-controls .experiment-description-field { grid-column: 1 / -1; }
 .experiment-controls label { display: grid; grid-template-columns: 1fr auto; gap: 6px; color: var(--ink-soft); font-size: 12px; font-weight: 650; }
 .experiment-controls label > span { color: var(--muted); font-size: 10px; font-weight: 500; }
 .experiment-controls input { grid-column: 1 / -1; width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--panel); color: var(--ink); font-family: 'IBM Plex Mono', monospace; font-size: 14px; }
+.experiment-controls input::placeholder { color: var(--muted); opacity: 0.75; }
 .experiment-controls input:focus-visible { outline: 3px solid var(--teal-soft); outline-offset: 2px; border-color: var(--teal); }
 .experiment-controls input:disabled { opacity: 0.6; }
 .experiment-summary { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; color: var(--muted); font-family: 'IBM Plex Mono', monospace; font-size: 10px; }
