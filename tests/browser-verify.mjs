@@ -8,7 +8,7 @@ const appDir = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const outputDir = path.resolve(appDir, '../verification');
 const baseURL = process.env.TEST_URL || 'http://127.0.0.1:7100';
 await mkdir(outputDir, { recursive: true });
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch({ headless: true, ...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {}) });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1, acceptDownloads: true });
 const page = await context.newPage();
 const consoleErrors = [];
@@ -326,6 +326,15 @@ try {
   assert.equal(exportedFrontier, scenario.current.metrics.discordantEdges);
   assert.equal(scenario.view.display.liveFrontier, false);
   results.scenarioJsonExport = true;
+
+  const snapshotDownloadPromise = page.waitForEvent('download');
+  await page.locator('#snapshotBtn').click();
+  const snapshotDownload = await snapshotDownloadPromise;
+  assert.equal(snapshotDownload.suggestedFilename(), `network-atlas-snapshot-seed-${current.seed}-step-${current.step}.png`);
+  const snapshotBytes = await readFile(await snapshotDownload.path());
+  assert.ok(snapshotBytes.length > 1000, `Snapshot PNG unexpectedly small: ${snapshotBytes.length} bytes`);
+  assert.deepEqual([...snapshotBytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  results.snapshotPngExport = true;
 
   results.resources = await page.evaluate(() => {
     const entries = performance.getEntriesByType('resource');
