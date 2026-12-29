@@ -459,6 +459,15 @@ export function getMetrics(network) {
     const protectedCount = nodes.filter((node) => node.protected).length;
     const sameStubs = nodes.reduce((sum, node) => sum + node.neighbors.filter((neighbor) => neighbor.group === group).length, 0);
     const crossStubs = nodes.reduce((sum, node) => sum + node.neighbors.filter((neighbor) => neighbor.group !== group).length, 0);
+    let infectedStubs = 0;
+    let saturatedStubs = 0;
+    for (const node of nodes) {
+      if (!node.infected) continue;
+      infectedStubs += node.neighbors.length;
+      for (const neighbor of node.neighbors) {
+        if (neighbor.everInfected) saturatedStubs += 1;
+      }
+    }
     result[group] = {
       n: nodes.length,
       infected,
@@ -476,16 +485,22 @@ export function getMetrics(network) {
       avgTargetDegree: nodes.length ? nodes.reduce((sum, node) => sum + node.degreeTarget, 0) / nodes.length : 0,
       isolated: nodes.filter((node) => node.neighbors.length === 0).length,
       mixing: sameStubs + crossStubs ? sameStubs / (sameStubs + crossStubs) : 0,
+      infectedStubs,
+      saturatedStubs,
+      localSaturation: infectedStubs ? saturatedStubs / infectedStubs : null,
     };
   }
   const crossEdges = network.edges.filter((edge) => edge.cross).length;
   const discordantEdges = network.edges.filter((edge) => isEdgeDiscordant(edge, dir)).length;
+  const totalInfectedStubs = result.A.infectedStubs + result.B.infectedStubs;
+  const totalSaturatedStubs = result.A.saturatedStubs + result.B.saturatedStubs;
   return {
     ...result,
     step: network.step,
     crossEdges,
     withinEdges: network.edges.length - crossEdges,
     discordantEdges,
+    localSaturation: totalInfectedStubs ? totalSaturatedStubs / totalInfectedStubs : null,
     gap: result.A.cumulativeRate - result.B.cumulativeRate,
     eligibleA: network.nodes.filter((node) => node.group === 'A' && !node.initial).length,
     eligibleB: network.nodes.filter((node) => node.group === 'B' && !node.initial).length,

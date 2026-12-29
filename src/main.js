@@ -173,7 +173,10 @@ function updateUI() {
   $('edgeRatio').textContent = `${m.withinEdges.toLocaleString()} within`;
   $('actualMixing').textContent = `${m.A.mixing.toFixed(2)} / ${m.B.mixing.toFixed(2)}`;
   $('degreeNote').textContent = `Target ~ Binomial(4k, 0.25). Realized mean: A ${m.A.avgDegree.toFixed(1)} / B ${m.B.avgDegree.toFixed(1)}. Isolated: A ${m.A.isolated} / B ${m.B.isolated}.`;
-  $('frontierNote').textContent = `${m.discordantEdges.toLocaleString()} live frontier ties: gold links join infectious and susceptible people.`;
+  const satText = m.localSaturation === null
+    ? 'Local saturation —'
+    : `Local saturation ${percent(m.localSaturation, 0)} (A ${m.A.localSaturation === null ? '—' : percent(m.A.localSaturation, 0)} · B ${m.B.localSaturation === null ? '—' : percent(m.B.localSaturation, 0)})`;
+  $('frontierNote').textContent = `${m.discordantEdges.toLocaleString()} live frontier ties · ${satText} (share of active infectious contacts already infected or recovered).`;
   $('theoryA').textContent = formatProbability(theory.riskA);
   $('theoryB').textContent = formatProbability(theory.riskB);
   $('stepLabel').textContent = `Step ${m.step} of ${MAX_STEPS}`;
