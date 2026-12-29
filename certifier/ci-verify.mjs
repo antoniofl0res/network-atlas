@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import {
-  PRESETS, MAX_STEPS, buildNetwork, stepOutbreak, getMetrics, meanField,
+  PRESETS, MAX_STEPS, SCHEMA_VERSION, buildNetwork, stepOutbreak, getMetrics, meanField,
 } from '../src/model.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -71,7 +71,7 @@ function buildScenarioPayload(name, params, seed, steps) {
     network,
     payload: {
       format: 'network-atlas-scenario',
-      version: 4,
+      version: SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
       scenario: { name, seed, prng: network.prng, parameters: { ...network.params }, maximumSteps: MAX_STEPS },
       initialConditions: {
@@ -147,7 +147,7 @@ function buildExperimentPayload(name, params, baseSeed, runs, steps) {
   const sorted = [...gaps].sort((a, b) => a - b);
   return {
     format: 'network-atlas-repeated-experiment',
-    version: 4,
+    version: SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     scenario: { name, baseSeed, prng: 'counter-fmix32-age-v1', parameters: { ...params } },
     design: { replicates: runs, stepsPerReplicate: steps, seedIncrement: 9973 },
@@ -249,12 +249,15 @@ try {
   const rMinRep = runCert(['certify-replay', minRatioPath]);
   allOk &= assertGate('G7_REPLAY_1000_vs_10', rMinRep.status === 0 && rMinRep.stdout.startsWith('CERTIFIED: PASS'), `exit=${rMinRep.status} ${rMinRep.stdout.replace(/\n/g, ' | ')}`);
 
-  // v2 Protected Slots (In/Out × random/highest-degree/bridge) + SIR Recovery (r > 0)
+  // v2/v5 Protected Slots (In/Out × random/highest-degree/bridge × leaky effectiveness) + SIR Recovery (r > 0)
   const v2Cases = [
     ['v2_in_random', { ...PRESETS.caregiverBridge, protectionBudget: 120, protectionRule: 'random', protectionDirection: 'in', recoveryRate: 0 }],
     ['v2_in_deg_sir', { ...PRESETS.caregiverBridge, protectionBudget: 120, protectionRule: 'highest-degree', protectionDirection: 'in', recoveryRate: 0.15 }],
     ['v2_out_bridge_sir', { ...PRESETS.caregiverBridge, protectionBudget: 100, protectionRule: 'bridge', protectionDirection: 'out', recoveryRate: 0.20 }],
     ['v2_clamped_budget', { ...PRESETS.equal, nA: 20, nB: 20, protectionBudget: 500, protectionRule: 'bridge', protectionDirection: 'in', recoveryRate: 0.10 }],
+    ['v5_in_leaky_sir', { ...PRESETS.caregiverBridge, protectionBudget: 120, protectionRule: 'highest-degree', protectionDirection: 'in', protectionEffectiveness: 0.7, recoveryRate: 0.15 }],
+    ['v5_out_leaky_sir', { ...PRESETS.caregiverBridge, protectionBudget: 100, protectionRule: 'bridge', protectionDirection: 'out', protectionEffectiveness: 0.6, recoveryRate: 0.20 }],
+    ['v5_zero_eff', { ...PRESETS.caregiverBridge, protectionBudget: 100, protectionRule: 'random', protectionDirection: 'in', protectionEffectiveness: 0, recoveryRate: 0 }],
   ];
   let sirScenario = null;
   for (const [tag, v2p] of v2Cases) {
@@ -300,6 +303,41 @@ try {
       }
     }
     allOk &= assertGate(`G7_CRN_${label}_MONOTONE`, monoOk, `baseReplay=${rBase.status} protReplay=${rProt.status} pathwiseMonotone=${monoOk}`);
+  }
+
+  // v5 Coupled-run CRN pathwise monotonicity across prevention effectiveness [0, 0.5, 0.8, 1.0]
+  for (const dir of ['in', 'out']) {
+    const crnSeed = 321163;
+    const { label: _bl, ...baseP } = PRESETS.caregiverBridge;
+    const effs = [0, 0.5, 0.8, 1.0];
+    const runs = effs.map((eff) => {
+      const { network, payload } = buildScenarioPayload(`crn_v5_${dir}_${eff}`, {
+        ...baseP,
+        recoveryRate: 0.15,
+        protectionBudget: 120,
+        protectionRule: 'highest-degree',
+        protectionDirection: dir,
+        protectionEffectiveness: eff,
+      }, crnSeed, 20);
+      const fp = path.join(TMP_DIR, `crn-v5-${dir}-${eff}.json`);
+      fs.writeFileSync(fp, JSON.stringify(payload));
+      const rep = runCert(['certify-replay', fp]);
+      return { eff, network, rep };
+    });
+    let monoOk = runs.every((r) => r.rep.status === 0);
+    for (let i = 0; i < runs.length - 1 && monoOk; i += 1) {
+      const lessEff = runs[i].network;
+      const moreEff = runs[i + 1].network;
+      for (let id = 0; id < lessEff.nodes.length; id += 1) {
+        if (moreEff.nodes[id].everInfected) {
+          if (!lessEff.nodes[id].everInfected || moreEff.nodes[id].infectedAt < lessEff.nodes[id].infectedAt) {
+            monoOk = false;
+            break;
+          }
+        }
+      }
+    }
+    allOk &= assertGate(`G7_CRN_V5_EFF_${dir.toUpperCase()}_MONOTONE`, monoOk, `replays=${runs.map((r) => r.rep.status).join(',')} pathwiseMonotone=${monoOk}`);
   }
 
   // Gate 8: adversarial injections (exit 1 + named violation)
@@ -378,6 +416,12 @@ try {
     const nonNb = d.network.nodes.find((n) => n.id !== ev.nodeId && !nbs.has(n.id));
     ev.sourceId = nonNb.id;
   }, '[INFECTION_EVENT_NOT_EDGE]');
+  advJson('v5_eff_out_of_range', 'certify-scenario', baseScenario, (d) => {
+    d.scenario.parameters.protectionEffectiveness = 1.5;
+  }, '[OUT_OF_RANGE]');
+  advJson('v5_eff_nan', 'certify-scenario', baseScenario, (d) => {
+    d.scenario.parameters.protectionEffectiveness = 'NaN';
+  }, '[NON_FINITE_VALUE]');
 
   console.log(`\nOVERALL: ${allOk ? 'ALL CI GATES PASSED' : 'SOME CI GATES FAILED'}`);
   process.exitCode = allOk ? 0 : 1;

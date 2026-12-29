@@ -26,7 +26,7 @@ refreshIcons();
 
 const $ = (id) => document.getElementById(id);
 const paramsKeys = ['nA', 'nB', 'sA', 'sB', 'cA', 'cB', 'kA', 'kB', 'pA', 'pB'];
-const allParamKeys = [...paramsKeys, 'protectionBudget', 'protectionRule', 'protectionDirection', 'recoveryRate'];
+const allParamKeys = [...paramsKeys, 'protectionBudget', 'protectionRule', 'protectionDirection', 'protectionEffectiveness', 'recoveryRate'];
 const state = {
   params: { ...PRESETS.measlesPocket },
   seed: 271828,
@@ -126,6 +126,10 @@ function syncControls() {
   $('valProtectionBudget').textContent = p.protectionBudget ?? 0;
   $('selectProtectionRule').value = p.protectionRule || 'random';
   $('selectProtectionDirection').value = p.protectionDirection || 'in';
+  const eff = p.protectionEffectiveness ?? 1;
+  $('sliderProtectionEffectiveness').value = eff;
+  $('valProtectionEffectiveness').textContent = percent(eff, 0);
+  $('sliderProtectionEffectiveness').setAttribute('aria-valuetext', percent(eff, 0));
   $('sliderRecoveryRate').value = p.recoveryRate ?? 0;
   $('valRecoveryRate').textContent = percent(p.recoveryRate ?? 0, 0);
   const minA = minimumMixing('A', p);
@@ -156,8 +160,9 @@ function updateUI() {
     : `${m.B.infected} of ${m.B.n} people`;
   $('protectedLegend').classList.toggle('hidden', m.protectedTotal === 0);
   $('recoveredLegend').classList.toggle('hidden', !hasRec && m.A.recovered + m.B.recovered === 0);
+  const eff = p.protectionEffectiveness ?? 1;
   const protSummary = hasProt
-    ? `${m.protectedTotal} protected (${p.protectionRule}, blocks ${p.protectionDirection === 'out' ? 'onward' : 'acquisition'} · A ${m.A.protectedCount} / B ${m.B.protectedCount})`
+    ? `${m.protectedTotal} protected (${p.protectionRule}, blocks ${p.protectionDirection === 'out' ? 'onward' : 'acquisition'}, ${percent(eff, 0)} eff. · A ${m.A.protectedCount} / B ${m.B.protectedCount})`
     : 'No protected slots active';
   const recSummary = hasRec ? `SIR recovery ${percent(p.recoveryRate, 0)}/step` : 'chronic SI (no recovery)';
   $('protectionNote').textContent = `${protSummary} · ${recSummary}.`;
@@ -242,7 +247,8 @@ function updatePersonPanel() {
   $('personExposure').textContent = percent(node.exposure);
   $('personRisk').textContent = (node.infected || node.recovered) ? '—' : formatProbability(node.risk);
   const dirLabel = (state.network.params.protectionDirection || 'in') === 'out' ? 'Out (onward)' : 'In (acquisition)';
-  $('personProtection').textContent = node.protected ? `Protected · ${dirLabel}` : 'None';
+  const effLabel = percent(state.network.params.protectionEffectiveness ?? 1, 0);
+  $('personProtection').textContent = node.protected ? `Protected · ${dirLabel} · ${effLabel} eff.` : 'None';
   $('toggleInfectionBtn').disabled = state.network.step !== 0;
   $('toggleInfectionBtn').querySelector('span').textContent = node.infected ? 'Remove initial infection' : 'Add initial infection';
   $('toggleHint').textContent = state.network.step === 0 ? 'This changes the initial conditions while keeping the same network.' : 'Reset the outbreak to edit initial infections.';
@@ -717,6 +723,14 @@ $('selectProtectionDirection').addEventListener('change', (event) => {
   state.params.protectionDirection = event.currentTarget.value;
   markCustom();
   rebuildNetwork();
+});
+$('sliderProtectionEffectiveness').addEventListener('input', (event) => {
+  const parsed = Number.parseFloat(event.currentTarget.value);
+  state.params.protectionEffectiveness = Number.isFinite(parsed) ? clamp(parsed, 0, 1) : 1;
+  markCustom();
+  syncControls();
+  clearTimeout(state.rebuildTimer);
+  state.rebuildTimer = setTimeout(() => rebuildNetwork(), 130);
 });
 $('sliderRecoveryRate').addEventListener('input', (event) => {
   state.params.recoveryRate = clamp(Number.parseFloat(event.currentTarget.value) || 0, 0, 0.5);

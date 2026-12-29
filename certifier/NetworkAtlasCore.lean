@@ -646,4 +646,65 @@ theorem crn_step_ever_monotone (ever1 ever2 hit1 hit2 : Bool)
     (ever1 || hit1) = true → (ever2 || hit2) = true := by
   cases ever1 <;> cases hit1 <;> simp_all
 
+/-! ## v5 Leaky Prevention Effectiveness Model & Universal Theorems -/
+
+/-- Effective live-frontier edge predicate with leaky blocking (`v5`). -/
+def edgeIsDiscordantLeaky (dir : ProtectionDirection) (fullBlock : Bool)
+    (inf1 ever1 prot1 inf2 ever2 prot2 : Bool) : Bool :=
+  let tx1 := inf1 && !(fullBlock && dir == .outDir && prot1)
+  let acq1 := !ever1 && !(fullBlock && dir == .inDir && prot1)
+  let tx2 := inf2 && !(fullBlock && dir == .outDir && prot2)
+  let acq2 := !ever2 && !(fullBlock && dir == .inDir && prot2)
+  (tx1 && acq2) || (tx2 && acq1)
+
+/-- v5 live-frontier predicate evaluated directly from effectiveness `eff`. -/
+def edgeIsDiscordantV5 (dir : ProtectionDirection) (eff : Float)
+    (inf1 ever1 prot1 inf2 ever2 prot2 : Bool) : Bool :=
+  edgeIsDiscordantLeaky dir (eff >= 1.0) inf1 ever1 prot1 inf2 ever2 prot2
+
+/-- v5 per-node transmission risk with SIR recovery and leaky prevention effectiveness. -/
+def expectedNodeRiskLeaky (dir : ProtectionDirection) (fullBlock : Bool) (eff : Float)
+    (infected recovered isProtected : Bool) (p : Float) (unprotInf protInf : Nat) : Float :=
+  if infected || recovered || (fullBlock && dir == .inDir && isProtected) then
+    0.0
+  else if dir == .inDir && isProtected then
+    let pEff := p * (1.0 - eff)
+    1.0 - Float.pow (1.0 - pEff) (Float.ofNat (unprotInf + protInf))
+  else
+    let pProt := p * (1.0 - eff)
+    1.0 - Float.pow (1.0 - p) (Float.ofNat unprotInf) * Float.pow (1.0 - pProt) (Float.ofNat protInf)
+
+/-- v5 per-node risk evaluated directly from effectiveness `eff`. -/
+def expectedNodeRiskV5 (dir : ProtectionDirection) (eff : Float)
+    (infected recovered isProtected : Bool) (p : Float) (unprotInf protInf : Nat) : Float :=
+  expectedNodeRiskLeaky dir (eff >= 1.0) eff infected recovered isProtected p unprotInf protInf
+
+/-- Theorem 22: Leaky discordant-edge classification is symmetric in endpoints. -/
+theorem edgeIsDiscordantLeaky_symm (dir : ProtectionDirection) (fullBlock : Bool)
+    (i1 e1 p1 i2 e2 p2 : Bool) :
+    edgeIsDiscordantLeaky dir fullBlock i1 e1 p1 i2 e2 p2 =
+      edgeIsDiscordantLeaky dir fullBlock i2 e2 p2 i1 e1 p1 := by
+  cases dir <;> cases fullBlock <;> cases i1 <;> cases e1 <;> cases p1 <;>
+    cases i2 <;> cases e2 <;> cases p2 <;> rfl
+
+/-- Theorem 23: Full blocking (`fullBlock = true`) matches the exact v2 predicate. -/
+theorem edgeIsDiscordantLeaky_fullBlock_eq_v2 (dir : ProtectionDirection)
+    (i1 e1 p1 i2 e2 p2 : Bool) :
+    edgeIsDiscordantLeaky dir true i1 e1 p1 i2 e2 p2 =
+      edgeIsDiscordantV2 dir i1 e1 p1 i2 e2 p2 := by
+  cases dir <;> cases i1 <;> cases e1 <;> cases p1 <;> cases i2 <;> cases e2 <;> cases p2 <;> rfl
+
+/-- Theorem 24: Imperfect blocking (`fullBlock = false`) leaves all I–S ties on the frontier. -/
+theorem edgeIsDiscordantLeaky_imperfect_ignores_prot (dir : ProtectionDirection)
+    (i1 e1 p1 i2 e2 p2 : Bool) :
+    edgeIsDiscordantLeaky dir false i1 e1 p1 i2 e2 p2 =
+      ((i1 && !e2) || (i2 && !e1)) := by
+  cases dir <;> cases i1 <;> cases e1 <;> cases p1 <;> cases i2 <;> cases e2 <;> cases p2 <;> rfl
+
+/-- Theorem 25: Full `In`-direction protection yields exact zero acquisition risk. -/
+theorem protection_in_full_zero_risk (eff p : Float) (inf rec : Bool) (u m : Nat) :
+    expectedNodeRiskLeaky .inDir true eff inf rec true p u m = 0.0 := by
+  unfold expectedNodeRiskLeaky
+  cases inf <;> cases rec <;> rfl
+
 end PCNetworkAtlas.Core

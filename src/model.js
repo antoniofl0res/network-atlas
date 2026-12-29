@@ -1,6 +1,6 @@
 export const GROUP = { A: 0, B: 1 };
 export const MAX_STEPS = 500;
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 export const OUTBREAK_PRNG_ID = 'counter-fmix32-age-v1';
 export const DOMAIN_TX = 0x54583130;  // 'TX10'
 export const DOMAIN_REC = 0x52454330; // 'REC0'
@@ -10,6 +10,7 @@ export const DEFAULT_INTERVENTION = {
   protectionBudget: 0,
   protectionRule: 'random',
   protectionDirection: 'in',
+  protectionEffectiveness: 1,
   recoveryRate: 0,
 };
 
@@ -177,9 +178,10 @@ export function binomialDegree(k, random) {
   return degree;
 }
 
-export function isEdgeDiscordant(edge, direction = 'in') {
-  const canTransmit = (node) => node.infected && !(direction === 'out' && node.protected);
-  const canAcquire = (node) => !node.everInfected && !(direction === 'in' && node.protected);
+export function isEdgeDiscordant(edge, direction = 'in', effectiveness = 1) {
+  const fullBlock = effectiveness >= 1;
+  const canTransmit = (node) => node.infected && !(fullBlock && direction === 'out' && node.protected);
+  const canAcquire = (node) => !node.everInfected && !(fullBlock && direction === 'in' && node.protected);
   return (canTransmit(edge.a) && canAcquire(edge.b)) || (canTransmit(edge.b) && canAcquire(edge.a));
 }
 
@@ -212,12 +214,17 @@ function allocateProtection(nodes, params, random) {
 }
 
 export function buildNetwork(rawParams, seed = 1) {
+  const rawEff = rawParams.protectionEffectiveness === undefined || rawParams.protectionEffectiveness === null
+    ? 1
+    : Number(rawParams.protectionEffectiveness);
+  const protectionEffectiveness = Number.isFinite(rawEff) ? clamp(rawEff, 0, 1) : 1;
   const params = {
     ...DEFAULT_INTERVENTION,
     ...rawParams,
     protectionBudget: Math.max(0, Math.round(Number(rawParams.protectionBudget) || 0)),
     protectionRule: PROTECTION_RULES.includes(rawParams.protectionRule) ? rawParams.protectionRule : 'random',
     protectionDirection: rawParams.protectionDirection === 'out' ? 'out' : 'in',
+    protectionEffectiveness,
     recoveryRate: clamp(Number(rawParams.recoveryRate) || 0, 0, 0.5),
   };
   const random = mulberry32(seed);
@@ -346,37 +353,61 @@ export function buildNetwork(rawParams, seed = 1) {
 export function updateRisks(network) {
   const p = { A: network.params.pA, B: network.params.pB };
   const dir = network.params.protectionDirection || 'in';
+  const eff = clamp(network.params.protectionEffectiveness ?? 1, 0, 1);
+  const fullBlock = eff >= 1;
   for (const node of network.nodes) {
-    let infectious = 0;
+    let unprotInf = 0;
+    let protInf = 0;
     for (const neighbor of node.neighbors) {
-      if (neighbor.infected && !(dir === 'out' && neighbor.protected)) infectious += 1;
+      if (!neighbor.infected) continue;
+      if (dir === 'out' && neighbor.protected) {
+        if (!fullBlock) protInf += 1;
+      } else {
+        unprotInf += 1;
+      }
     }
+    const infectious = unprotInf + protInf;
     node.infectiousNeighbors = infectious;
     node.exposure = node.neighbors.length ? infectious / node.neighbors.length : 0;
-    const blockedIn = dir === 'in' && node.protected;
-    node.risk = (node.infected || node.recovered || blockedIn) ? 0 : 1 - (1 - p[node.group]) ** infectious;
+    const blockedIn = fullBlock && dir === 'in' && node.protected;
+    if (node.infected || node.recovered || blockedIn) {
+      node.risk = 0;
+    } else if (dir === 'in' && node.protected) {
+      const pEff = p[node.group] * (1 - eff);
+      node.risk = 1 - (1 - pEff) ** infectious;
+    } else {
+      const pG = p[node.group];
+      const pProt = pG * (1 - eff);
+      node.risk = 1 - ((1 - pG) ** unprotInf) * ((1 - pProt) ** protInf);
+    }
   }
 }
 
 export function stepOutbreak(network) {
   const p = { A: network.params.pA, B: network.params.pB };
   const dir = network.params.protectionDirection || 'in';
+  const eff = clamp(network.params.protectionEffectiveness ?? 1, 0, 1);
+  const fullBlock = eff >= 1;
   const recoveryRate = network.params.recoveryRate || 0;
   const streamKey = network.randomState >>> 0;
   const currentStep = network.step;
   const transmissions = [];
 
   for (const node of network.nodes) {
-    if (node.infected || node.recovered || (dir === 'in' && node.protected)) continue;
-    const pTarget = p[node.group];
-    if (pTarget <= 0) continue;
+    if (node.infected || node.recovered || (fullBlock && dir === 'in' && node.protected)) continue;
+    const pBase = p[node.group];
+    if (pBase <= 0) continue;
+    const pTargetIn = (dir === 'in' && node.protected) ? pBase * (1 - eff) : pBase;
+    if (pTargetIn <= 0) continue;
     let bestDraw = Infinity;
     let bestSource = null;
     for (const neighbor of node.neighbors) {
-      if (!neighbor.infected || (dir === 'out' && neighbor.protected)) continue;
+      if (!neighbor.infected || (fullBlock && dir === 'out' && neighbor.protected)) continue;
+      const pEdge = (dir === 'out' && neighbor.protected) ? pBase * (1 - eff) : pTargetIn;
+      if (pEdge <= 0) continue;
       const age = currentStep - neighbor.infectedAt;
       const u = uniformDraw(streamKey, DOMAIN_TX, age, neighbor.id, node.id);
-      if (u < pTarget && (u < bestDraw || (u === bestDraw && neighbor.id < bestSource.id))) {
+      if (u < pEdge && (u < bestDraw || (u === bestDraw && neighbor.id < bestSource.id))) {
         bestDraw = u;
         bestSource = neighbor;
       }
@@ -448,6 +479,7 @@ export function getMetrics(network) {
   const groups = ['A', 'B'];
   const result = {};
   const dir = network.params.protectionDirection || 'in';
+  const eff = clamp(network.params.protectionEffectiveness ?? 1, 0, 1);
   for (const group of groups) {
     const nodes = network.nodes.filter((node) => node.group === group);
     const susceptible = nodes.filter((node) => !node.infected && !node.recovered);
@@ -491,7 +523,7 @@ export function getMetrics(network) {
     };
   }
   const crossEdges = network.edges.filter((edge) => edge.cross).length;
-  const discordantEdges = network.edges.filter((edge) => isEdgeDiscordant(edge, dir)).length;
+  const discordantEdges = network.edges.filter((edge) => isEdgeDiscordant(edge, dir, eff)).length;
   const totalInfectedStubs = result.A.infectedStubs + result.B.infectedStubs;
   const totalSaturatedStubs = result.A.saturatedStubs + result.B.saturatedStubs;
   return {
