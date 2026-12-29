@@ -71,9 +71,9 @@ function buildScenarioPayload(name, params, seed, steps) {
     network,
     payload: {
       format: 'network-atlas-scenario',
-      version: 3,
+      version: 4,
       exportedAt: new Date().toISOString(),
-      scenario: { name, seed, parameters: { ...network.params }, maximumSteps: MAX_STEPS },
+      scenario: { name, seed, prng: network.prng, parameters: { ...network.params }, maximumSteps: MAX_STEPS },
       initialConditions: {
         randomState: network.randomState,
         infectedIds: network.nodes.filter((node) => node.initial).map((node) => node.id),
@@ -82,7 +82,6 @@ function buildScenarioPayload(name, params, seed, steps) {
       },
       current: {
         step: network.step,
-        randomState: network.random.getState(),
         metrics: getMetrics(network),
         meanField: meanField(network),
         infectedIds: network.nodes.filter((node) => node.infected).map((node) => node.id),
@@ -135,7 +134,6 @@ function buildExperimentPayload(name, params, baseSeed, runs, steps) {
       replicate: run + 1,
       seed: replicateSeed,
       initialRandomState: network.randomState,
-      finalRandomState: network.random.getState(),
       initialInfectedIds,
       protectedIds: network.nodes.filter((node) => node.protected).map((node) => node.id),
       finalInfectedIds: network.nodes.filter((node) => node.infected).map((node) => node.id),
@@ -149,9 +147,9 @@ function buildExperimentPayload(name, params, baseSeed, runs, steps) {
   const sorted = [...gaps].sort((a, b) => a - b);
   return {
     format: 'network-atlas-repeated-experiment',
-    version: 3,
+    version: 4,
     exportedAt: new Date().toISOString(),
-    scenario: { name, baseSeed, parameters: { ...params } },
+    scenario: { name, baseSeed, prng: 'counter-fmix32-age-v1', parameters: { ...params } },
     design: { replicates: runs, stepsPerReplicate: steps, seedIncrement: 9973 },
     summary: {
       meanGap: mean(gaps),
@@ -280,6 +278,30 @@ try {
   const rV2ExpRep = runCert(['certify-experiment-replay', v2ExpPath]);
   allOk &= assertGate('G7_V2_EXP_REPLAY', rV2ExpRep.status === 0 && rV2ExpRep.stdout.startsWith('CERTIFIED: PASS'), `exit=${rV2ExpRep.status} ${rV2ExpRep.stdout.replace(/\n/g, ' | ')}`);
 
+  // v4 Coupled-run CRN pathwise monotonicity (SI and SIR on seed 321163)
+  for (const [label, rec] of [['SI', 0], ['SIR', 0.20]]) {
+    const crnSeed = 321163;
+    const { label: _bl, ...baseP } = PRESETS.caregiverBridge;
+    const { network: netBase, payload: payBase } = buildScenarioPayload(`crn_${label}_base`, { ...baseP, recoveryRate: rec, protectionBudget: 0 }, crnSeed, 20);
+    const { network: netProt, payload: payProt } = buildScenarioPayload(`crn_${label}_prot`, { ...baseP, recoveryRate: rec, protectionBudget: 80, protectionRule: 'bridge', protectionDirection: 'out' }, crnSeed, 20);
+    const pBase = path.join(TMP_DIR, `crn-${label}-base.json`);
+    const pProt = path.join(TMP_DIR, `crn-${label}-prot.json`);
+    fs.writeFileSync(pBase, JSON.stringify(payBase));
+    fs.writeFileSync(pProt, JSON.stringify(payProt));
+    const rBase = runCert(['certify-replay', pBase]);
+    const rProt = runCert(['certify-replay', pProt]);
+    let monoOk = rBase.status === 0 && rProt.status === 0;
+    for (let id = 0; id < netBase.nodes.length; id += 1) {
+      if (netProt.nodes[id].everInfected) {
+        if (!netBase.nodes[id].everInfected || netProt.nodes[id].infectedAt < netBase.nodes[id].infectedAt) {
+          monoOk = false;
+          break;
+        }
+      }
+    }
+    allOk &= assertGate(`G7_CRN_${label}_MONOTONE`, monoOk, `baseReplay=${rBase.status} protReplay=${rProt.status} pathwiseMonotone=${monoOk}`);
+  }
+
   // Gate 8: adversarial injections (exit 1 + named violation)
   console.log('\n--- Gate 8: Adversarial Bug Injections (expect exit 1 + named tag) ---');
   function adv(name, cmd, file, content, tag) {
@@ -315,19 +337,25 @@ try {
     const last = d.history[d.history.length - 1];
     last.A = Math.max(0, last.A - 0.05);
   }, '[HISTORY_NON_MONOTONE]');
-  advJson('replay_rng_flip', 'certify-replay', baseScenario, (d) => {
-    d.current.randomState = (d.current.randomState + 1) >>> 0;
-  }, '[REPLAY_RNG_STATE_MISMATCH]');
+  advJson('replay_init_key_flip', 'certify-replay', baseScenario, (d) => {
+    d.initialConditions.randomState = (d.initialConditions.randomState + 1) >>> 0;
+  }, '[REPLAY_INIT_RANDOM_MISMATCH]');
   advJson('replay_edge_swap', 'certify-replay', baseScenario, (d) => {
     const [a, b] = d.network.edges[0];
     d.network.edges[0] = [a, (b + 1) % d.network.nodes.length];
   }, '[REPLAY_EDGES_MISMATCH]');
+  advJson('prng_mismatch', 'certify-replay', baseScenario, (d) => {
+    d.scenario.prng = 'mulberry32-legacy';
+  }, '[PRNG_MISMATCH]');
+  advJson('version_unsupported', 'certify-scenario', baseScenario, (d) => {
+    d.version = 99;
+  }, '[VERSION_MISMATCH]');
   advJson('exp_summary_nan', 'certify-experiment', baseExp, (d) => {
     d.summary.gapQuantile95 = 'NaN';
   }, '[NON_FINITE_VALUE]');
-  advJson('exp_replay_rng_flip', 'certify-experiment-replay', baseExp, (d) => {
-    d.replicates[0].finalRandomState = (d.replicates[0].finalRandomState + 1) >>> 0;
-  }, '[REPLAY_RNG_STATE_MISMATCH]');
+  advJson('exp_replay_init_key_flip', 'certify-experiment-replay', baseExp, (d) => {
+    d.replicates[0].initialRandomState = (d.replicates[0].initialRandomState + 1) >>> 0;
+  }, '[REPLAY_INIT_RANDOM_MISMATCH]');
   const headerOnly = baseCsv.trim().split(/\r?\n/).filter((l) => l.startsWith('#') || l.startsWith('step,')).join('\n') + '\n';
   adv('csv_header_only', 'certify-csv', 'header_only.csv', headerOnly, '[EMPTY_INPUT]');
   advJson('v2_sir_disjoint_break', 'certify-scenario', sirScenario, (d) => {

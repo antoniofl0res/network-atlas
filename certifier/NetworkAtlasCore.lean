@@ -590,4 +590,60 @@ theorem effectiveBudget_le_eligible (budget eligible : Nat) :
     min budget eligible ≤ eligible :=
   Nat.min_le_right budget eligible
 
+/-! ## v4 Stateless Counter-Based Outbreak PRNG (`counter-fmix32-age-v1`) -/
+
+/-- Domain-separation tag for stateless counter-based outbreak PRNG (`v4`). -/
+inductive DrawDomain where
+  | tx
+  | recovery
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Exact 32-bit ASCII domain tag matching `DOMAIN_TX` / `DOMAIN_REC` in `src/model.js`. -/
+def DrawDomain.toUInt32 : DrawDomain → UInt32
+  | .tx       => 0x54583130 -- 'TX10'
+  | .recovery => 0x52454330 -- 'REC0'
+
+/-- MurmurHash3 `fmix32` finalizer, bit-exact with `mix32` in `src/model.js`. -/
+def mix32 (h : UInt32) : UInt32 :=
+  let h := (h ^^^ (h >>> (16 : UInt32))) * (0x85ebca6b : UInt32)
+  let h := (h ^^^ (h >>> (13 : UInt32))) * (0xc2b2ae35 : UInt32)
+  h ^^^ (h >>> (16 : UInt32))
+
+/-- 5-word iterative Weyl-keyed `fmix32` hash, bit-exact with `hashU32` in `src/model.js`. -/
+def hashU32 (k0 k1 k2 k3 k4 : UInt32) : UInt32 :=
+  let h := mix32 ((k0 ^^^ k1) + (0x9e3779b9 : UInt32))
+  let h := mix32 ((h ^^^ k2) + (0x9e3779b9 : UInt32))
+  let h := mix32 ((h ^^^ k3) + (0x9e3779b9 : UInt32))
+  mix32 ((h ^^^ k4) + (0x9e3779b9 : UInt32))
+
+/-- Theorem 19: Transmission and recovery domain tags are distinct (injective). -/
+theorem drawDomain_toUInt32_injective (d1 d2 : DrawDomain)
+    (h : d1.toUInt32 = d2.toUInt32) : d1 = d2 := by
+  cases d1 <;> cases d2 <;> first | rfl | exact absurd h (by decide)
+
+/-- Theorem 20a–e: Golden-vector bit-exactness witnesses for `hashU32` vs JS `src/model.js`. -/
+theorem hashU32_golden_zero :
+    hashU32 0 0 0 0 0 = 2688605155 := by decide
+
+theorem hashU32_golden_tx_0_1 :
+    hashU32 0x9e3779b9 DrawDomain.tx.toUInt32 0 0 1 = 574005096 := by decide
+
+theorem hashU32_golden_tx_1_0 :
+    hashU32 0x9e3779b9 DrawDomain.tx.toUInt32 0 1 0 = 915974232 := by decide
+
+theorem hashU32_golden_rec :
+    hashU32 0x9e3779b9 DrawDomain.recovery.toUInt32 5 42 0 = 2675620239 := by decide
+
+theorem hashU32_golden_highbit :
+    hashU32 0xffffffff DrawDomain.tx.toUInt32 12 500 999 = 277466024 := by decide
+
+/-- Theorem 21: Coupled-run (CRN) step monotonicity — if `ever1` implies `ever2` and every
+    newly transmitted node under run 1 is also transmitted (or already ever-infected) under
+    run 2, then `ever1'` implies `ever2'` after the step. -/
+theorem crn_step_ever_monotone (ever1 ever2 hit1 hit2 : Bool)
+    (hEver : ever1 = true → ever2 = true)
+    (hHit  : hit1 = true → (ever2 || hit2) = true) :
+    (ever1 || hit1) = true → (ever2 || hit2) = true := by
+  cases ever1 <;> cases hit1 <;> simp_all
+
 end PCNetworkAtlas.Core

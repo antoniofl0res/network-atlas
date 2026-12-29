@@ -223,12 +223,16 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
     if fmt != "network-atlas-scenario" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-scenario'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 && ver != 3 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, or 3"
+    if ver != 1 && ver != 2 && ver != 3 && ver != 4 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, or 4"
     let isV2 := ver >= 2
-    let isV3 := ver == 3
+    let isV3 := ver >= 3
 
     let scen ← getField "root" doc "scenario"
+    if ver >= 4 then
+      let prng ← asStr "scenario.prng" (← getField "scenario" scen "prng")
+      if prng != "counter-fmix32-age-v1" then
+        v := v.push s!"[PRNG_MISMATCH] scenario.prng='{prng}', expected='counter-fmix32-age-v1'"
     let seed ← asInt "scenario.seed" (← getField "scenario" scen "seed")
     let params ← getField "scenario" scen "parameters"
     let nA ← asNat "parameters.nA" (← getField "parameters" params "nA")
@@ -266,7 +270,8 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
 
     let curr ← getField "root" doc "current"
     let step ← asNat "current.step" (← getField "current" curr "step")
-    let _currRand ← asInt "current.randomState" (← getField "current" curr "randomState")
+    if ver <= 3 then
+      let _currRand ← asInt "current.randomState" (← getField "current" curr "randomState")
     let unmatched ← asNat "current.unmatchedPairings" (← getField "current" curr "unmatchedPairings")
     let currIdsJson ← asArr "current.infectedIds" (← getField "current" curr "infectedIds")
     let mut currIdsExported : Array Nat := #[]
@@ -646,12 +651,16 @@ private def certifyExperiment (path : String) : IO (UInt32 × String) := do
     if fmt != "network-atlas-repeated-experiment" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-repeated-experiment'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 && ver != 3 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, or 3"
+    if ver != 1 && ver != 2 && ver != 3 && ver != 4 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, or 4"
     let isV2 := ver >= 2
-    let isV3 := ver == 3
+    let isV3 := ver >= 3
 
     let scen ← getField "root" doc "scenario"
+    if ver >= 4 then
+      let prng ← asStr "scenario.prng" (← getField "scenario" scen "prng")
+      if prng != "counter-fmix32-age-v1" then
+        v := v.push s!"[PRNG_MISMATCH] scenario.prng='{prng}', expected='counter-fmix32-age-v1'"
     let baseSeed ← asNat "scenario.baseSeed" (← getField "scenario" scen "baseSeed")
     let params ← getField "scenario" scen "parameters"
     let nA ← asNat "parameters.nA" (← getField "parameters" params "nA")
@@ -686,7 +695,8 @@ private def certifyExperiment (path : String) : IO (UInt32 × String) := do
       let repNum ← asNat s!"{lbl}.replicate" (← getField lbl jr "replicate")
       let rSeed ← asNat s!"{lbl}.seed" (← getField lbl jr "seed")
       let rInitRand ← asInt s!"{lbl}.initialRandomState" (← getField lbl jr "initialRandomState")
-      let _rFinalRand ← asInt s!"{lbl}.finalRandomState" (← getField lbl jr "finalRandomState")
+      if ver <= 3 then
+        let _rFinalRand ← asInt s!"{lbl}.finalRandomState" (← getField lbl jr "finalRandomState")
       let unm ← asNat s!"{lbl}.unmatchedPairings" (← getField lbl jr "unmatchedPairings")
       if unm > 0 then nonzeroUnm := nonzeroUnm + 1
       let initIdsJson ← asArr s!"{lbl}.initialInfectedIds" (← getField lbl jr "initialInfectedIds")
@@ -936,12 +946,16 @@ private def certifyReplay (path : String) : IO (UInt32 × String) := do
     if fmt != "network-atlas-scenario" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-scenario'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 && ver != 3 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, or 3"
+    if ver != 1 && ver != 2 && ver != 3 && ver != 4 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, or 4"
     let isV2 := ver >= 2
-    let isV3 := ver == 3
+    let isV3 := ver >= 3
 
     let scen ← getField "root" doc "scenario"
+    if ver >= 4 then
+      let prng ← asStr "scenario.prng" (← getField "scenario" scen "prng")
+      if prng != "counter-fmix32-age-v1" then
+        v := v.push s!"[PRNG_MISMATCH] scenario.prng='{prng}', expected='counter-fmix32-age-v1'"
     let seed ← asInt "scenario.seed" (← getField "scenario" scen "seed")
     let jp ← getField "scenario" scen "parameters"
     let nA ← asNat "parameters.nA" (← getField "parameters" jp "nA")
@@ -975,7 +989,10 @@ private def certifyReplay (path : String) : IO (UInt32 × String) := do
 
     let curr ← getField "root" doc "current"
     let step ← asNat "current.step" (← getField "current" curr "step")
-    let expCurrRand ← asInt "current.randomState" (← getField "current" curr "randomState")
+    let expCurrRandOpt ← if ver <= 3 then
+      pure (some (← asInt "current.randomState" (← getField "current" curr "randomState")))
+    else
+      pure none
     let expUnmatched ← asNat "current.unmatchedPairings" (← getField "current" curr "unmatchedPairings")
     let currIdsJson ← asArr "current.infectedIds" (← getField "current" curr "infectedIds")
     let mut expCurrIds : Array Nat := #[]
@@ -986,7 +1003,7 @@ private def certifyReplay (path : String) : IO (UInt32 × String) := do
     let edgesJson ← asArr "network.edges" (← getField "network" net "edges")
 
     -- Recompute the entire network and outbreak trajectory inside Lean
-    let replayed := runSteps (buildNetwork params seed) step
+    let replayed := runStepsVersion ver (buildNetwork params seed) step
     let rc := computeCounts replayed
 
     if replayed.initRandomState != normalizeUInt32 expInitRand then
@@ -995,8 +1012,11 @@ private def certifyReplay (path : String) : IO (UInt32 × String) := do
       v := v.push s!"[REPLAY_INIT_IDS_MISMATCH] replayed={replayed.initialIds.size}, exported={expInitIds.size}"
     if replayed.unmatched != expUnmatched then
       v := v.push s!"[REPLAY_UNMATCHED_MISMATCH] replayed={replayed.unmatched}, exported={expUnmatched}"
-    if replayed.rngState != normalizeUInt32 expCurrRand then
-      v := v.push s!"[REPLAY_RNG_STATE_MISMATCH] replayed={replayed.rngState}, exported={normalizeUInt32 expCurrRand}"
+    match expCurrRandOpt with
+    | some expCurrRand =>
+      if replayed.rngState != normalizeUInt32 expCurrRand then
+        v := v.push s!"[REPLAY_RNG_STATE_MISMATCH] replayed={replayed.rngState}, exported={normalizeUInt32 expCurrRand}"
+    | none => pure ()
 
     -- Compare exact canonical edge sets
     let mut repEdgeSet : Std.HashSet (Nat × Nat) := {}
@@ -1104,10 +1124,14 @@ private def certifyExperimentReplay (path : String) : IO (UInt32 × String) := d
     if fmt != "network-atlas-repeated-experiment" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-repeated-experiment'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 && ver != 3 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, or 3"
-    let isV3 := ver == 3
+    if ver != 1 && ver != 2 && ver != 3 && ver != 4 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, or 4"
+    let isV3 := ver >= 3
     let scen ← getField "root" doc "scenario"
+    if ver >= 4 then
+      let prng ← asStr "scenario.prng" (← getField "scenario" scen "prng")
+      if prng != "counter-fmix32-age-v1" then
+        v := v.push s!"[PRNG_MISMATCH] scenario.prng='{prng}', expected='counter-fmix32-age-v1'"
     let baseSeed ← asNat "scenario.baseSeed" (← getField "scenario" scen "baseSeed")
     let jp ← getField "scenario" scen "parameters"
     let nA ← asNat "parameters.nA" (← getField "parameters" jp "nA")
@@ -1148,14 +1172,17 @@ private def certifyExperimentReplay (path : String) : IO (UInt32 × String) := d
       let rSeed := replicateSeed baseSeed i
       let expSeed ← asNat s!"{lbl}.seed" (← getField lbl jr "seed")
       let expInitRand ← asInt s!"{lbl}.initialRandomState" (← getField lbl jr "initialRandomState")
-      let expFinalRand ← asInt s!"{lbl}.finalRandomState" (← getField lbl jr "finalRandomState")
+      let expFinalRandOpt ← if ver <= 3 then
+        pure (some (← asInt s!"{lbl}.finalRandomState" (← getField lbl jr "finalRandomState")))
+      else
+        pure none
       let expUnm ← asNat s!"{lbl}.unmatchedPairings" (← getField lbl jr "unmatchedPairings")
       let initIdsJson ← asArr s!"{lbl}.initialInfectedIds" (← getField lbl jr "initialInfectedIds")
       let mut expInitIds : Array Nat := #[]
       for jid in initIdsJson do expInitIds := expInitIds.push (← asNat s!"{lbl}.initialInfectedIds[]" jid)
       if expSeed != rSeed then
         v := v.push s!"[REPLICATE_SEED_MISMATCH] {lbl}: exported={expSeed}, expected={rSeed}"
-      let replayed := runSteps (buildNetwork params (Int.ofNat rSeed)) stepsPerRep
+      let replayed := runStepsVersion ver (buildNetwork params (Int.ofNat rSeed)) stepsPerRep
       let rc := computeCounts replayed
       totalBoundary := totalBoundary + replayed.boundaryDraws
       let mut repOk := true
@@ -1168,9 +1195,12 @@ private def certifyExperimentReplay (path : String) : IO (UInt32 × String) := d
       if replayed.unmatched != expUnm then
         v := v.push s!"[REPLAY_UNMATCHED_MISMATCH] {lbl}: replayed={replayed.unmatched}, exported={expUnm}"
         repOk := false
-      if replayed.rngState != normalizeUInt32 expFinalRand then
-        v := v.push s!"[REPLAY_RNG_STATE_MISMATCH] {lbl}: replayed={replayed.rngState}, exported={normalizeUInt32 expFinalRand}"
-        repOk := false
+      match expFinalRandOpt with
+      | some expFinalRand =>
+        if replayed.rngState != normalizeUInt32 expFinalRand then
+          v := v.push s!"[REPLAY_RNG_STATE_MISMATCH] {lbl}: replayed={replayed.rngState}, exported={normalizeUInt32 expFinalRand}"
+          repOk := false
+      | none => pure ()
       let fm ← getField lbl jr "finalMetrics"
       let mA ← getField s!"{lbl}.finalMetrics" fm "A"
       let mB ← getField s!"{lbl}.finalMetrics" fm "B"

@@ -10,7 +10,8 @@ import {
   UserRound, Plus, X, BarChart3, FileJson,
 } from 'lucide';
 import {
-  PRESETS, MAX_STEPS, buildNetwork, stepOutbreak, resetOutbreak, toggleInitialInfection,
+  PRESETS, MAX_STEPS, SCHEMA_VERSION, OUTBREAK_PRNG_ID,
+  buildNetwork, stepOutbreak, resetOutbreak, toggleInitialInfection,
   getMetrics, updateRisks, meanField, balanceMixing, minimumMixing, percent, signedPP, clamp,
   formatProbability, log10ToProbability, probabilityToLog10, log10ToPrevalence, prevalenceToLog10,
 } from './model.js';
@@ -411,11 +412,12 @@ function downloadScenario() {
   }
   const scenario = {
     format: 'network-atlas-scenario',
-    version: 3,
+    version: SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     scenario: {
       name: $('sceneScenario').textContent,
       seed: state.seed,
+      prng: OUTBREAK_PRNG_ID,
       parameters: { ...network.params },
       maximumSteps: MAX_STEPS,
     },
@@ -427,7 +429,6 @@ function downloadScenario() {
     },
     current: {
       step: network.step,
-      randomState: network.random.getState(),
       metrics: getMetrics(network),
       meanField: meanField(network),
       infectedIds: network.nodes.filter((node) => node.infected).map((node) => node.id),
@@ -648,12 +649,13 @@ function downloadExperimentJSON() {
   const sorted = [...result.gaps].sort((a, b) => a - b);
   const payload = {
     format: 'network-atlas-repeated-experiment',
-    version: 3,
+    version: SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
     scenario: {
       name: $('sceneScenario').textContent,
       description,
       baseSeed: result.baseSeed,
+      prng: OUTBREAK_PRNG_ID,
       parameters: { ...result.params },
     },
     design: {
@@ -747,7 +749,8 @@ window.__SIM_STATE__ = () => ({
   params: { ...state.network.params },
   seed: state.seed,
   step: state.network.step,
-  randomState: state.network.random.getState(),
+  randomState: state.network.randomState,
+  prng: state.network.prng,
   initialInfectedIds: state.network.nodes.filter((node) => node.initial).map((node) => node.id),
   metrics: getMetrics(state.network),
   frontierEnabled: state.scene?.display.frontier ?? false,

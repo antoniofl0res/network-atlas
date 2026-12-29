@@ -24,7 +24,6 @@ self.onmessage = (event) => {
       replicate: run + 1,
       seed: replicateSeed,
       initialRandomState: network.randomState,
-      finalRandomState: network.random.getState(),
       initialInfectedIds,
       protectedIds,
       finalInfectedIds: network.nodes.filter((node) => node.infected).map((node) => node.id),
