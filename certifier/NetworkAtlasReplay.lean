@@ -20,22 +20,23 @@ open PCNetworkAtlas.Core
 
 namespace PCNetworkAtlas.Replay
 
-/-- Simulation parameters matching `scenario.parameters` in `src/model.js` (v1 & v2). -/
+/-- Simulation parameters matching `scenario.parameters` in `src/model.js` (v1–v5). -/
 structure SimParams where
-  nA                  : Nat
-  nB                  : Nat
-  sA                  : Float
-  sB                  : Float
-  cA                  : Float
-  cB                  : Float
-  kA                  : Nat
-  kB                  : Nat
-  pA                  : Float
-  pB                  : Float
-  protectionBudget    : Nat := 0
-  protectionRule      : ProtectionRule := .random
-  protectionDirection : ProtectionDirection := .inDir
-  recoveryRate        : Float := 0.0
+  nA                      : Nat
+  nB                      : Nat
+  sA                      : Float
+  sB                      : Float
+  cA                      : Float
+  cB                      : Float
+  kA                      : Nat
+  kB                      : Nat
+  pA                      : Float
+  pB                      : Float
+  protectionBudget        : Nat := 0
+  protectionRule          : ProtectionRule := .random
+  protectionDirection     : ProtectionDirection := .inDir
+  protectionEffectiveness : Float := 1.0
+  recoveryRate            : Float := 0.0
   deriving Repr, Inhabited
 
 /-- Lightweight replayed network state for exact differential certification. -/
@@ -426,12 +427,14 @@ def stepOutbreakLegacy (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
     infectedAt := infAt, recoveredAt := recAt, infectionEvents := events,
     step := nextStep, rngState := s, boundaryDraws := bDraws }
 
-/-- Exact `v4` replay of one synchronous `stepOutbreak(network)` step under infection-age
-    counter-based PRNG (`counter-fmix32-age-v1`), recording exact minimum-draw `sourceId`
-    for `infectionEvents`. -/
+/-- Exact `v4`/`v5` replay of one synchronous `stepOutbreak(network)` step under infection-age
+    counter-based PRNG (`counter-fmix32-age-v1`) with leaky prevention effectiveness, recording
+    exact minimum-draw `sourceId` for `infectionEvents`. -/
 def stepOutbreakCounter (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
   let n := net.nA + net.nB
   let dir := net.params.protectionDirection
+  let eff := net.params.protectionEffectiveness
+  let fullBlock := eff >= 1.0
   let recRate := net.params.recoveryRate
   let streamKey := net.initRandomState
   let currentStep := net.step
@@ -439,31 +442,35 @@ def stepOutbreakCounter (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
   let mut newlyRecovered : Array Nat := #[]
   let mut bDraws := net.boundaryDraws
   for i in [0:n] do
-    let blockedIn := dir == .inDir && net.isProtected[i]!
+    let blockedIn := fullBlock && dir == .inDir && net.isProtected[i]!
     if !net.infected[i]! && !net.recovered[i]! && !blockedIn then
-      let pTarget := if i < net.nA then net.params.pA else net.params.pB
-      if pTarget > 0.0 then
-        let nbs := net.neighbors[i]!
-        let mut bestSrc : Option (UInt32 × Nat) := none
-        for nb in nbs do
-          if net.infected[nb]! && !(dir == .outDir && net.isProtected[nb]!) then
-            let infStep := match net.infectedAt[nb]! with
-              | some t => t
-              | none   => currentStep
-            let age := currentStep - infStep
-            let out := hashU32 streamKey DrawDomain.tx.toUInt32 (UInt32.ofNat age) (UInt32.ofNat nb) (UInt32.ofNat i)
-            let u := drawToFloat out
-            if (u - pTarget).abs <= 1.0e-12 then
-              bDraws := bDraws + 1
-            if u < pTarget then
-              bestSrc := match bestSrc with
-                | none => some (out, nb)
-                | some (curOut, curNb) =>
-                  if out < curOut || (out == curOut && nb < curNb) then some (out, nb)
-                  else some (curOut, curNb)
-        match bestSrc with
-        | some (_, srcId) => transmitted := transmitted.push (i, srcId)
-        | none => pure ()
+      let pBase := if i < net.nA then net.params.pA else net.params.pB
+      if pBase > 0.0 then
+        let pTargetIn := if dir == .inDir && net.isProtected[i]! then pBase * (1.0 - eff) else pBase
+        if pTargetIn > 0.0 then
+          let nbs := net.neighbors[i]!
+          let mut bestSrc : Option (UInt32 × Nat) := none
+          for nb in nbs do
+            if net.infected[nb]! && !(fullBlock && dir == .outDir && net.isProtected[nb]!) then
+              let pEdge := if dir == .outDir && net.isProtected[nb]! then pBase * (1.0 - eff) else pTargetIn
+              if pEdge > 0.0 then
+                let infStep := match net.infectedAt[nb]! with
+                  | some t => t
+                  | none   => currentStep
+                let age := currentStep - infStep
+                let out := hashU32 streamKey DrawDomain.tx.toUInt32 (UInt32.ofNat age) (UInt32.ofNat nb) (UInt32.ofNat i)
+                let u := drawToFloat out
+                if (u - pEdge).abs <= 1.0e-12 then
+                  bDraws := bDraws + 1
+                if u < pEdge then
+                  bestSrc := match bestSrc with
+                    | none => some (out, nb)
+                    | some (curOut, curNb) =>
+                      if out < curOut || (out == curOut && nb < curNb) then some (out, nb)
+                      else some (curOut, curNb)
+          match bestSrc with
+          | some (_, srcId) => transmitted := transmitted.push (i, srcId)
+          | none => pure ()
   if recRate > 0.0 then
     for i in [0:n] do
       if net.infected[i]! then
@@ -505,9 +512,9 @@ def runStepsVersion (ver : Nat) (net : ReplayedNetwork) (steps : Nat) : Replayed
     cur := if ver >= 4 then stepOutbreakCounter cur else stepOutbreakLegacy cur
   return cur
 
-/-- Run `steps` synchronous steps (current `v4` counter-based PRNG). -/
+/-- Run `steps` synchronous steps (current `v5` counter-based PRNG with leaky protection). -/
 def runSteps (net : ReplayedNetwork) (steps : Nat) : ReplayedNetwork :=
-  runStepsVersion 4 net steps
+  runStepsVersion 5 net steps
 
 /-- Summary counts from a replayed network (exact `Nat`). -/
 structure ReplayCounts where
@@ -560,10 +567,11 @@ def computeCounts (net : ReplayedNetwork) : ReplayCounts := Id.run do
       if isProt then protB := protB + 1
       if isIso then isoB := isoB + 1
   let dir := net.params.protectionDirection
+  let eff := net.params.protectionEffectiveness
   let mut cross := 0; let mut within := 0; let mut disc := 0
   for (a, b) in net.edges do
     if (a < net.nA) != (b < net.nA) then cross := cross + 1 else within := within + 1
-    if edgeIsDiscordantV2 dir net.infected[a]! net.everInfected[a]! net.isProtected[a]!
+    if edgeIsDiscordantV5 dir eff net.infected[a]! net.everInfected[a]! net.isProtected[a]!
          net.infected[b]! net.everInfected[b]! net.isProtected[b]! then
       disc := disc + 1
   return { infA, recA, everA, cumA, eligA, protA, isoA,

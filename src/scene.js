@@ -317,8 +317,9 @@ export class NetworkScene {
     this.frontierCount = 0;
     this.frontierVisibleCount = 0;
     const dir = this.network.params.protectionDirection || 'in';
+    const eff = this.network.params.protectionEffectiveness ?? 1;
     for (const edge of this.network.edges) {
-      if (!isEdgeDiscordant(edge, dir)) continue;
+      if (!isEdgeDiscordant(edge, dir, eff)) continue;
       this.frontierCount += 1;
       if (this.selectedId !== null && edge.a.id !== this.selectedId && edge.b.id !== this.selectedId) continue;
       for (const node of [edge.a, edge.b]) {

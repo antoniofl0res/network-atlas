@@ -110,7 +110,7 @@ test('reset restores the exact initial state and outbreak trajectory', () => {
 });
 
 test('counter-based hash is deterministic, domain-separated, asymmetric, and in [0, 1)', () => {
-  assert.equal(SCHEMA_VERSION, 4);
+  assert.equal(SCHEMA_VERSION, 5);
   assert.equal(OUTBREAK_PRNG_ID, 'counter-fmix32-age-v1');
   const h0 = hashU32(0, 0, 0, 0, 0);
   assert.notEqual(h0, 0, 'Weyl constant avoids fmix32 zero fixed point');
@@ -415,4 +415,175 @@ test('localSaturation measures directed share of active infectious contacts alre
   }
   assert.equal(mSir.localSaturation, stubs ? sat / stubs : null);
   assert.ok(mSir.localSaturation > 0 && mSir.localSaturation <= 1);
+});
+
+test('protectionEffectiveness normalization preserves 0, defaults undefined/null/NaN to 1, and clamps to [0, 1]', () => {
+  const defNet = buildNetwork({ ...PRESETS.equal, protectionBudget: 20 }, 101);
+  assert.equal(defNet.params.protectionEffectiveness, 1);
+
+  const nullNet = buildNetwork({ ...PRESETS.equal, protectionBudget: 20, protectionEffectiveness: null }, 101);
+  assert.equal(nullNet.params.protectionEffectiveness, 1);
+
+  const nanNet = buildNetwork({ ...PRESETS.equal, protectionBudget: 20, protectionEffectiveness: Number.NaN }, 101);
+  assert.equal(nanNet.params.protectionEffectiveness, 1);
+
+  const zeroNet = buildNetwork({ ...PRESETS.equal, protectionBudget: 20, protectionEffectiveness: 0 }, 101);
+  assert.equal(zeroNet.params.protectionEffectiveness, 0);
+
+  const lowNet = buildNetwork({ ...PRESETS.equal, protectionBudget: 20, protectionEffectiveness: -0.4 }, 101);
+  assert.equal(lowNet.params.protectionEffectiveness, 0);
+
+  const highNet = buildNetwork({ ...PRESETS.equal, protectionBudget: 20, protectionEffectiveness: 1.8 }, 101);
+  assert.equal(highNet.params.protectionEffectiveness, 1);
+});
+
+test('protectionEffectiveness = 0 matches protectionBudget = 0 identically across steps', () => {
+  for (const protectionDirection of ['in', 'out']) {
+    const noProt = buildNetwork({
+      ...PRESETS.caregiverBridge, nA: 100, nB: 50, protectionBudget: 0, protectionDirection, recoveryRate: 0.15,
+    }, 8642);
+    const zeroEff = buildNetwork({
+      ...PRESETS.caregiverBridge, nA: 100, nB: 50, protectionBudget: 80, protectionRule: 'highest-degree',
+      protectionDirection, protectionEffectiveness: 0, recoveryRate: 0.15,
+    }, 8642);
+    assert.deepEqual(zeroEff.edges.map(edgeKey), noProt.edges.map(edgeKey));
+    assert.deepEqual(zeroEff.nodes.map((n) => n.initial), noProt.nodes.map((n) => n.initial));
+    assert.equal(zeroEff.nodes.filter((n) => n.protected).length, 80);
+    assert.equal(getMetrics(zeroEff).discordantEdges, getMetrics(noProt).discordantEdges);
+    for (let id = 0; id < noProt.nodes.length; id += 1) {
+      assert.ok(Math.abs(zeroEff.nodes[id].risk - noProt.nodes[id].risk) < 1e-12);
+    }
+    for (let step = 0; step < 10; step += 1) {
+      stepOutbreak(noProt);
+      stepOutbreak(zeroEff);
+      assert.deepEqual(zeroEff.nodes.map((n) => n.infectedAt), noProt.nodes.map((n) => n.infectedAt));
+      assert.deepEqual(zeroEff.nodes.map((n) => n.recoveredAt), noProt.nodes.map((n) => n.recoveredAt));
+      assert.deepEqual(zeroEff.infectionEvents, noProt.infectionEvents);
+      assert.equal(getMetrics(zeroEff).discordantEdges, getMetrics(noProt).discordantEdges);
+    }
+  }
+});
+
+test('leaky protection matches exact In/Out risk formulas, produces breakthroughs, and updates live frontier', () => {
+  // In-direction leaky risk and breakthrough infection
+  const netInLeaky = buildNetwork({
+    ...PRESETS.equal, nA: 100, nB: 100, pA: 0.4, pB: 0.4, cA: 0.2, cB: 0.2,
+    protectionBudget: 120, protectionRule: 'highest-degree', protectionDirection: 'in',
+    protectionEffectiveness: 0.5,
+  }, 5555);
+  const netInFull = buildNetwork({
+    ...PRESETS.equal, nA: 100, nB: 100, pA: 0.4, pB: 0.4, cA: 0.2, cB: 0.2,
+    protectionBudget: 120, protectionRule: 'highest-degree', protectionDirection: 'in',
+    protectionEffectiveness: 1,
+  }, 5555);
+  assert.ok(getMetrics(netInLeaky).discordantEdges > getMetrics(netInFull).discordantEdges,
+    'leaky In frontier includes infectious->protected ties excluded under 100% blocking');
+  for (const node of netInLeaky.nodes) {
+    if (node.infected || node.recovered) continue;
+    const m = node.neighbors.filter((nb) => nb.infected).length;
+    const pEff = node.protected ? 0.4 * 0.5 : 0.4;
+    const expected = 1 - (1 - pEff) ** m;
+    assert.ok(Math.abs(node.risk - expected) < 1e-12);
+  }
+  for (let i = 0; i < 12; i += 1) stepOutbreak(netInLeaky);
+  const breakthroughs = netInLeaky.nodes.filter((n) => n.protected && n.everInfected);
+  assert.ok(breakthroughs.length > 0, 'leaky In protection allows breakthrough infections while keeping protected=true');
+
+  // Out-direction leaky risk and breakthrough onward transmission
+  const netOutLeaky = buildNetwork({
+    ...PRESETS.equal, nA: 100, nB: 100, pA: 0.4, pB: 0.4, cA: 0.2, cB: 0.2,
+    protectionBudget: 120, protectionRule: 'highest-degree', protectionDirection: 'out',
+    protectionEffectiveness: 0.6,
+  }, 5555);
+  const netOutFull = buildNetwork({
+    ...PRESETS.equal, nA: 100, nB: 100, pA: 0.4, pB: 0.4, cA: 0.2, cB: 0.2,
+    protectionBudget: 120, protectionRule: 'highest-degree', protectionDirection: 'out',
+    protectionEffectiveness: 1,
+  }, 5555);
+  assert.ok(getMetrics(netOutLeaky).discordantEdges > getMetrics(netOutFull).discordantEdges,
+    'leaky Out frontier includes protected infectious->susceptible ties excluded under 100% blocking');
+  for (const node of netOutLeaky.nodes) {
+    if (node.infected || node.recovered) continue;
+    const unprotInf = node.neighbors.filter((nb) => nb.infected && !nb.protected).length;
+    const protInf = node.neighbors.filter((nb) => nb.infected && nb.protected).length;
+    assert.equal(node.infectiousNeighbors, unprotInf + protInf);
+    const expected = 1 - ((1 - 0.4) ** unprotInf) * ((1 - 0.4 * 0.4) ** protInf);
+    assert.ok(Math.abs(node.risk - expected) < 1e-12);
+  }
+  for (let i = 0; i < 6; i += 1) stepOutbreak(netOutLeaky);
+  const protTransmissions = netOutLeaky.infectionEvents.filter((ev) => netOutLeaky.nodes[ev.sourceId].protected);
+  assert.ok(protTransmissions.length > 0, 'leaky Out protection allows onward transmission from protected sources');
+});
+
+test('CRN infection-age coupling: protectionEffectiveness is strictly monotone pathwise for SI and SIR', () => {
+  const effs = [0, 0.4, 0.8, 1];
+  for (const recoveryRate of [0, 0.25]) {
+    for (const protectionDirection of ['in', 'out']) {
+      for (const protectionRule of ['random', 'highest-degree', 'bridge']) {
+        const nets = effs.map((protectionEffectiveness) => buildNetwork({
+          ...PRESETS.caregiverBridge,
+          nA: 120,
+          nB: 40,
+          pA: 0.15,
+          pB: 0.15,
+          protectionBudget: 80,
+          protectionRule,
+          protectionDirection,
+          protectionEffectiveness,
+          recoveryRate,
+        }, 321163));
+        for (let step = 0; step < 15; step += 1) {
+          for (const net of nets) stepOutbreak(net);
+          for (let e = 0; e < nets.length - 1; e += 1) {
+            const lessEff = nets[e];
+            const moreEff = nets[e + 1];
+            for (let id = 0; id < lessEff.nodes.length; id += 1) {
+              const nLess = lessEff.nodes[id];
+              const nMore = moreEff.nodes[id];
+              if (nMore.everInfected) {
+                assert.equal(
+                  nLess.everInfected,
+                  true,
+                  `r=${recoveryRate} dir=${protectionDirection} rule=${protectionRule} eff=${effs[e]}->${effs[e + 1]} step=${step + 1} node=${id}`,
+                );
+                assert.ok(
+                  nMore.infectedAt >= nLess.infectedAt,
+                  'infection time must not advance under higher prevention effectiveness',
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test('CRN infection-age coupling: protectionBudget is strictly monotone pathwise at intermediate effectiveness', () => {
+  const budgets = [0, 30, 80, 140];
+  for (const protectionDirection of ['in', 'out']) {
+    const nets = budgets.map((protectionBudget) => buildNetwork({
+      ...PRESETS.caregiverBridge,
+      nA: 120,
+      nB: 40,
+      protectionBudget,
+      protectionRule: 'highest-degree',
+      protectionDirection,
+      protectionEffectiveness: 0.6,
+      recoveryRate: 0.15,
+    }, 9090));
+    for (let step = 0; step < 15; step += 1) {
+      for (const net of nets) stepOutbreak(net);
+      for (let b = 0; b < nets.length - 1; b += 1) {
+        const lessProt = nets[b];
+        const moreProt = nets[b + 1];
+        for (let id = 0; id < lessProt.nodes.length; id += 1) {
+          if (moreProt.nodes[id].everInfected) {
+            assert.equal(lessProt.nodes[id].everInfected, true);
+            assert.ok(moreProt.nodes[id].infectedAt >= lessProt.nodes[id].infectedAt);
+          }
+        }
+      }
+    }
+  }
 });

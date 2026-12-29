@@ -145,7 +145,7 @@ try {
   assert.equal(experimentDownload.suggestedFilename(), `network-atlas-experiment-seed-${experimentState.seed}-3r-5s.json`);
   const experiment = JSON.parse(await readFile(await experimentDownload.path(), 'utf8'));
   assert.equal(experiment.format, 'network-atlas-repeated-experiment');
-  assert.equal(experiment.version, 4);
+  assert.equal(experiment.version, 5);
   assert.equal(experiment.scenario.prng, 'counter-fmix32-age-v1');
   assert.ok(!Number.isNaN(Date.parse(experiment.exportedAt)));
   assert.deepEqual(experiment.scenario.parameters, experimentState.params);
@@ -264,6 +264,27 @@ try {
   results.maxPopulationAndContacts = true;
   await page.locator('[data-preset="measlesPocket"]').click();
 
+  // Verify Prevention effectiveness slider inside Protection & recovery
+  await page.locator('details.control-section summary', { hasText: 'Protection & recovery' }).click();
+  await page.locator('#sliderProtectionBudget').evaluate((input) => { input.value = '80'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.locator('#sliderProtectionEffectiveness').evaluate((input) => { input.value = '0.75'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.waitForFunction(() => {
+    const current = window.__SIM_STATE__();
+    return current.params.protectionBudget === 80 && current.params.protectionEffectiveness === 0.75;
+  }, undefined, { timeout: 10000 });
+  assert.equal(await page.locator('#valProtectionEffectiveness').textContent(), '75%');
+  assert.equal(await page.locator('#sliderProtectionEffectiveness').getAttribute('aria-valuetext'), '75%');
+  assert.ok((await page.locator('#protectionNote').textContent()).includes('75% eff.'));
+  await page.locator('#sliderProtectionEffectiveness').evaluate((input) => { input.value = '0'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.waitForFunction(() => window.__SIM_STATE__().params.protectionEffectiveness === 0, undefined, { timeout: 10000 });
+  assert.equal(await page.locator('#valProtectionEffectiveness').textContent(), '0%');
+  assert.equal(await page.locator('#sliderProtectionEffectiveness').getAttribute('aria-valuetext'), '0%');
+  assert.ok((await page.locator('#protectionNote').textContent()).includes('0% eff.'));
+  results.protectionEffectivenessControl = true;
+  await page.locator('details.control-section summary', { hasText: 'Protection & recovery' }).click();
+  await page.locator('[data-preset="measlesPocket"]').click();
+  await page.waitForFunction(() => window.__SIM_STATE__().params.protectionBudget === 0 && window.__SIM_STATE__().params.protectionEffectiveness === 1, undefined, { timeout: 10000 });
+
   const downloadPromise = page.waitForEvent('download');
   await page.locator('#downloadBtn').click();
   const download = await downloadPromise;
@@ -282,7 +303,7 @@ try {
   assert.equal(scenarioDownload.suggestedFilename(), `network-atlas-scenario-seed-${current.seed}-step-2.json`);
   const scenario = JSON.parse(await readFile(await scenarioDownload.path(), 'utf8'));
   assert.equal(scenario.format, 'network-atlas-scenario');
-  assert.equal(scenario.version, 4);
+  assert.equal(scenario.version, 5);
   assert.equal(scenario.scenario.prng, 'counter-fmix32-age-v1');
   assert.ok(!Number.isNaN(Date.parse(scenario.exportedAt)));
   assert.equal(scenario.scenario.seed, current.seed);

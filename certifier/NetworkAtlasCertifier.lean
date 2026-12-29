@@ -83,17 +83,21 @@ private def parseInfectionEvents (label : String) (arr : Array Json) :
   return out
 
 private def parseInterventionParams (ver : Nat) (jp : Json) :
-    Except String (Nat × ProtectionRule × ProtectionDirection × Float) := do
+    Except String (Nat × ProtectionRule × ProtectionDirection × Float × Float) := do
   if ver == 1 then
-    return (0, .random, .inDir, 0.0)
+    return (0, .random, .inDir, 1.0, 0.0)
   else
     let budget ← asNat "parameters.protectionBudget" (← getField "parameters" jp "protectionBudget")
     let rule ← parseProtectionRule "parameters.protectionRule"
       (← asStr "parameters.protectionRule" (← getField "parameters" jp "protectionRule"))
     let dir ← parseProtectionDirection "parameters.protectionDirection"
       (← asStr "parameters.protectionDirection" (← getField "parameters" jp "protectionDirection"))
+    let protEff ← if ver >= 5 then
+      asFloatForGate "parameters.protectionEffectiveness" (← getField "parameters" jp "protectionEffectiveness")
+    else
+      pure 1.0
     let recRate ← asFloatForGate "parameters.recoveryRate" (← getField "parameters" jp "recoveryRate")
-    return (budget, rule, dir, recRate)
+    return (budget, rule, dir, protEff, recRate)
 
 private def groupName : Group → String
   | .A => "A"
@@ -223,8 +227,8 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
     if fmt != "network-atlas-scenario" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-scenario'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 && ver != 3 && ver != 4 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, or 4"
+    if ver != 1 && ver != 2 && ver != 3 && ver != 4 && ver != 5 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, 4, or 5"
     let isV2 := ver >= 2
     let isV3 := ver >= 3
 
@@ -245,13 +249,15 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
     let cB ← asFloatForGate "parameters.cB" (← getField "parameters" params "cB")
     let pA ← asFloatForGate "parameters.pA" (← getField "parameters" params "pA")
     let pB ← asFloatForGate "parameters.pB" (← getField "parameters" params "pB")
-    let (protBudget, _protRule, protDir, recRate) ← parseInterventionParams ver params
+    let (protBudget, _protRule, protDir, protEff, recRate) ← parseInterventionParams ver params
     v := checkFiniteUnit v "parameters.sA" sA
     v := checkFiniteUnit v "parameters.sB" sB
     v := checkFiniteUnit v "parameters.cA" cA
     v := checkFiniteUnit v "parameters.cB" cB
     v := checkFiniteUnit v "parameters.pA" pA
     v := checkFiniteUnit v "parameters.pB" pB
+    if ver >= 5 then
+      v := checkFiniteUnit v "parameters.protectionEffectiveness" protEff
     if isV2 then
       v := checkFiniteUnit v "parameters.recoveryRate" recRate
 
@@ -404,7 +410,7 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
         else
           withinEdges := withinEdges + 1
         if isV2 then
-          if edgeIsDiscordantV2 protDir na.infected na.everInfected na.isProtected
+          if edgeIsDiscordantV5 protDir protEff na.infected na.everInfected na.isProtected
                nb.infected nb.everInfected nb.isProtected then
             discordantEdges := discordantEdges + 1
         else
@@ -424,17 +430,23 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
     let mut susRiskSumA : Float := 0.0; let mut susExpSumA : Float := 0.0
     let mut susRiskSumB : Float := 0.0; let mut susExpSumB : Float := 0.0
     let mut badNodeMetricCount : Nat := 0
+    let fullBlock := protEff >= 1.0
     for ns in nodesList do
-      let mut infCount : Nat := 0
+      let mut unprotInf : Nat := 0
+      let mut protInf : Nat := 0
       let mut sameC : Nat := 0
       let mut crossC : Nat := 0
       for nbId in ns.neighborIds do
         match nodeMap[nbId]? with
         | some nb =>
-          if nb.infected && !(isV2 && protDir == .outDir && nb.isProtected) then
-            infCount := infCount + 1
+          if nb.infected then
+            if isV2 && protDir == .outDir && nb.isProtected then
+              if !fullBlock then protInf := protInf + 1
+            else
+              unprotInf := unprotInf + 1
           if nb.group == ns.group then sameC := sameC + 1 else crossC := crossC + 1
         | none => pure ()
+      let infCount := unprotInf + protInf
       if ns.infectiousNeighbors != infCount then
         badNodeMetricCount := badNodeMetricCount + 1
         if badNodeMetricCount ≤ 5 then
@@ -442,8 +454,8 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
       let expExp : Float := if ns.degree > 0 then Float.ofNat infCount / Float.ofNat ns.degree else 0.0
       let pG := match ns.group with | .A => pA | .B => pB
       let expRisk : Float :=
-        if isFiniteF pG then
-          if isV2 then expectedNodeRiskV2 protDir ns.infected ns.recovered ns.isProtected pG infCount
+        if isFiniteF pG && isFiniteF protEff then
+          if isV2 then expectedNodeRiskV5 protDir protEff ns.infected ns.recovered ns.isProtected pG unprotInf protInf
           else expectedNodeRisk ns.infected pG infCount
         else 0.0
       if !isFiniteF ns.exposure then
@@ -454,7 +466,7 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
           v := v.push s!"[EXPOSURE_MISMATCH] node {ns.id}: exported={ns.exposure}, expected={expExp}"
       if !isFiniteF ns.risk then
         v := v.push s!"[NON_FINITE_VALUE] node {ns.id}.risk: {ns.risk}"
-      else if isFiniteF pG && (ns.risk - expRisk).abs > tolRate then
+      else if isFiniteF pG && isFiniteF protEff && (ns.risk - expRisk).abs > tolRate then
         badNodeMetricCount := badNodeMetricCount + 1
         if badNodeMetricCount ≤ 5 then
           v := v.push s!"[RISK_MISMATCH] node {ns.id}: exported={ns.risk}, expected={expRisk}"
@@ -603,9 +615,9 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
         | some dst, some src =>
           if dst.initial || dst.infectedAt != some ev.step then
             v := v.push s!"[INFECTION_EVENT_TEMPORAL_VIOLATION] events[{i}]: dst {ev.nodeId} initial={dst.initial}, infectedAt={repr dst.infectedAt}, event.step={ev.step}"
-          if protDir == .inDir && dst.isProtected then
+          if protEff >= 1.0 && protDir == .inDir && dst.isProtected then
             v := v.push s!"[INFECTION_EVENT_TEMPORAL_VIOLATION] events[{i}]: In-protected dst {ev.nodeId} acquired infection"
-          if protDir == .outDir && src.isProtected then
+          if protEff >= 1.0 && protDir == .outDir && src.isProtected then
             v := v.push s!"[INFECTION_EVENT_TEMPORAL_VIOLATION] events[{i}]: Out-protected src {ev.sourceId} transmitted"
           match src.infectedAt with
           | some tSrc =>
@@ -651,8 +663,8 @@ private def certifyExperiment (path : String) : IO (UInt32 × String) := do
     if fmt != "network-atlas-repeated-experiment" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-repeated-experiment'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 && ver != 3 && ver != 4 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, or 4"
+    if ver != 1 && ver != 2 && ver != 3 && ver != 4 && ver != 5 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, 4, or 5"
     let isV2 := ver >= 2
     let isV3 := ver >= 3
 
@@ -667,9 +679,11 @@ private def certifyExperiment (path : String) : IO (UInt32 × String) := do
     let nB ← asNat "parameters.nB" (← getField "parameters" params "nB")
     let cA ← asFloatForGate "parameters.cA" (← getField "parameters" params "cA")
     let cB ← asFloatForGate "parameters.cB" (← getField "parameters" params "cB")
-    let (_protBudget, _protRule, _protDir, recRate) ← parseInterventionParams ver params
+    let (_protBudget, _protRule, _protDir, protEff, recRate) ← parseInterventionParams ver params
     v := checkFiniteUnit v "parameters.cA" cA
     v := checkFiniteUnit v "parameters.cB" cB
+    if ver >= 5 then
+      v := checkFiniteUnit v "parameters.protectionEffectiveness" protEff
     if isV2 then
       v := checkFiniteUnit v "parameters.recoveryRate" recRate
 
@@ -946,8 +960,8 @@ private def certifyReplay (path : String) : IO (UInt32 × String) := do
     if fmt != "network-atlas-scenario" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-scenario'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 && ver != 3 && ver != 4 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, or 4"
+    if ver != 1 && ver != 2 && ver != 3 && ver != 4 && ver != 5 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, 4, or 5"
     let isV2 := ver >= 2
     let isV3 := ver >= 3
 
@@ -968,18 +982,22 @@ private def certifyReplay (path : String) : IO (UInt32 × String) := do
     let cB ← asFloatForGate "parameters.cB" (← getField "parameters" jp "cB")
     let pA ← asFloatForGate "parameters.pA" (← getField "parameters" jp "pA")
     let pB ← asFloatForGate "parameters.pB" (← getField "parameters" jp "pB")
-    let (protBudget, protRule, protDir, recRate) ← parseInterventionParams ver jp
+    let (protBudget, protRule, protDir, protEff, recRate) ← parseInterventionParams ver jp
     if nA == 0 && nB == 0 then
       v := v.push "[EMPTY_INPUT] scenario has zero nodes"
       return (v, "EMPTY")
-    if !isFiniteF sA || !isFiniteF sB || !isFiniteF cA || !isFiniteF cB || !isFiniteF pA || !isFiniteF pB || !isFiniteF recRate then
+    if !isFiniteF sA || !isFiniteF sB || !isFiniteF cA || !isFiniteF cB || !isFiniteF pA || !isFiniteF pB || !isFiniteF protEff || !isFiniteF recRate then
       v := v.push "[NON_FINITE_VALUE] non-finite parameter in scenario.parameters"
       return (v, "NON_FINITE")
+    if protEff < 0.0 || protEff > 1.0 then
+      v := v.push s!"[OUT_OF_RANGE] parameters.protectionEffectiveness: value {protEff} outside [0, 1]"
+      return (v, "OUT_OF_RANGE")
 
     let params : SimParams := {
       nA, nB, sA, sB, cA, cB, kA, kB, pA, pB,
       protectionBudget := protBudget, protectionRule := protRule,
-      protectionDirection := protDir, recoveryRate := recRate
+      protectionDirection := protDir, protectionEffectiveness := protEff,
+      recoveryRate := recRate
     }
     let initCond ← getField "root" doc "initialConditions"
     let expInitRand ← asInt "initialConditions.randomState" (← getField "initialConditions" initCond "randomState")
@@ -1124,8 +1142,8 @@ private def certifyExperimentReplay (path : String) : IO (UInt32 × String) := d
     if fmt != "network-atlas-repeated-experiment" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-repeated-experiment'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 && ver != 3 && ver != 4 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, or 4"
+    if ver != 1 && ver != 2 && ver != 3 && ver != 4 && ver != 5 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, 4, or 5"
     let isV3 := ver >= 3
     let scen ← getField "root" doc "scenario"
     if ver >= 4 then
@@ -1144,17 +1162,21 @@ private def certifyExperimentReplay (path : String) : IO (UInt32 × String) := d
     let cB ← asFloatForGate "parameters.cB" (← getField "parameters" jp "cB")
     let pA ← asFloatForGate "parameters.pA" (← getField "parameters" jp "pA")
     let pB ← asFloatForGate "parameters.pB" (← getField "parameters" jp "pB")
-    let (protBudget, protRule, protDir, recRate) ← parseInterventionParams ver jp
+    let (protBudget, protRule, protDir, protEff, recRate) ← parseInterventionParams ver jp
     if nA == 0 && nB == 0 then
       v := v.push "[EMPTY_INPUT] experiment has zero nodes"
       return (v, "EMPTY")
-    if !isFiniteF sA || !isFiniteF sB || !isFiniteF cA || !isFiniteF cB || !isFiniteF pA || !isFiniteF pB || !isFiniteF recRate then
+    if !isFiniteF sA || !isFiniteF sB || !isFiniteF cA || !isFiniteF cB || !isFiniteF pA || !isFiniteF pB || !isFiniteF protEff || !isFiniteF recRate then
       v := v.push "[NON_FINITE_VALUE] non-finite parameter in experiment.parameters"
       return (v, "NON_FINITE")
+    if protEff < 0.0 || protEff > 1.0 then
+      v := v.push s!"[OUT_OF_RANGE] parameters.protectionEffectiveness: value {protEff} outside [0, 1]"
+      return (v, "OUT_OF_RANGE")
     let params : SimParams := {
       nA, nB, sA, sB, cA, cB, kA, kB, pA, pB,
       protectionBudget := protBudget, protectionRule := protRule,
-      protectionDirection := protDir, recoveryRate := recRate
+      protectionDirection := protDir, protectionEffectiveness := protEff,
+      recoveryRate := recRate
     }
 
     let design ← getField "root" doc "design"
