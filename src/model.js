@@ -1,5 +1,9 @@
 export const GROUP = { A: 0, B: 1 };
 export const MAX_STEPS = 500;
+export const SCHEMA_VERSION = 4;
+export const OUTBREAK_PRNG_ID = 'counter-fmix32-age-v1';
+export const DOMAIN_TX = 0x54583130;  // 'TX10'
+export const DOMAIN_REC = 0x52454330; // 'REC0'
 export const PROTECTION_RULES = ['random', 'highest-degree', 'bridge'];
 export const PROTECTION_DIRECTIONS = ['in', 'out'];
 export const DEFAULT_INTERVENTION = {
@@ -52,6 +56,24 @@ export function mulberry32(seed) {
   };
   random.getState = () => value >>> 0;
   return random;
+}
+
+export function mix32(h) {
+  h = h >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x85ebca6b) >>> 0;
+  h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+export function hashU32(k0, k1, k2, k3, k4) {
+  let h = mix32((((k0 >>> 0) ^ (k1 >>> 0)) + 0x9e3779b9) >>> 0);
+  h = mix32(((h ^ (k2 >>> 0)) + 0x9e3779b9) >>> 0);
+  h = mix32(((h ^ (k3 >>> 0)) + 0x9e3779b9) >>> 0);
+  return mix32(((h ^ (k4 >>> 0)) + 0x9e3779b9) >>> 0);
+}
+
+export function uniformDraw(streamKey, domain, age, id1, id2 = 0) {
+  return hashU32(streamKey, domain, age, id1, id2) / 4294967296;
 }
 
 export const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
@@ -303,8 +325,19 @@ export function buildNetwork(rawParams, seed = 1) {
 
   allocateProtection(nodes, params, random);
 
-  const network = { params: { ...params }, seed, nodes, edges, step: 0, randomState: seed ^ 0x9e3779b9, history: [], infectionEvents: [], unmatched };
-  network.random = mulberry32(network.randomState);
+  const streamKey = (seed ^ 0x9e3779b9) >>> 0;
+  const network = {
+    params: { ...params },
+    seed,
+    nodes,
+    edges,
+    step: 0,
+    randomState: streamKey,
+    prng: OUTBREAK_PRNG_ID,
+    history: [],
+    infectionEvents: [],
+    unmatched,
+  };
   updateRisks(network);
   network.history.push(snapshot(network));
   return network;
@@ -326,25 +359,41 @@ export function updateRisks(network) {
 }
 
 export function stepOutbreak(network) {
-  updateRisks(network);
+  const p = { A: network.params.pA, B: network.params.pB };
   const dir = network.params.protectionDirection || 'in';
   const recoveryRate = network.params.recoveryRate || 0;
+  const streamKey = network.randomState >>> 0;
+  const currentStep = network.step;
   const transmissions = [];
+
   for (const node of network.nodes) {
-    if (node.infected || node.recovered || node.risk <= 0) continue;
-    if (network.random() < node.risk) {
-      const sources = node.neighbors.filter((neighbor) => neighbor.infected && !(dir === 'out' && neighbor.protected));
-      const source = sources[Math.floor(network.random() * sources.length)];
-      transmissions.push({ node, source });
+    if (node.infected || node.recovered || (dir === 'in' && node.protected)) continue;
+    const pTarget = p[node.group];
+    if (pTarget <= 0) continue;
+    let bestDraw = Infinity;
+    let bestSource = null;
+    for (const neighbor of node.neighbors) {
+      if (!neighbor.infected || (dir === 'out' && neighbor.protected)) continue;
+      const age = currentStep - neighbor.infectedAt;
+      const u = uniformDraw(streamKey, DOMAIN_TX, age, neighbor.id, node.id);
+      if (u < pTarget && (u < bestDraw || (u === bestDraw && neighbor.id < bestSource.id))) {
+        bestDraw = u;
+        bestSource = neighbor;
+      }
     }
+    if (bestSource) transmissions.push({ node, source: bestSource });
   }
+
   const recoveries = [];
   if (recoveryRate > 0) {
     for (const node of network.nodes) {
       if (!node.infected) continue;
-      if (network.random() < recoveryRate) recoveries.push(node);
+      const age = currentStep - node.infectedAt;
+      const u = uniformDraw(streamKey, DOMAIN_REC, age, node.id, 0);
+      if (u < recoveryRate) recoveries.push(node);
     }
   }
+
   network.step += 1;
   for (const { node, source } of transmissions) {
     node.infected = true;
@@ -364,7 +413,6 @@ export function stepOutbreak(network) {
 
 export function resetOutbreak(network) {
   network.step = 0;
-  network.random = mulberry32(network.randomState);
   for (const node of network.nodes) {
     node.infected = node.initial;
     node.everInfected = node.initial;

@@ -10,11 +10,11 @@ Zero-dependency Lean 4 verification engine for Network Atlas (`src/model.js`).
 
 | File | Role |
 |---|---|
-| `NetworkAtlasCore.lean` | Data model, SI/SIR conservation laws, Protection & monotonicity theorems (25 universal + 4 behavioral witnesses) |
-| `NetworkAtlasReplay.lean` | Pure Lean 4 replay of `mulberry32`, `binomialDegree`, `shuffle`, `buildNetwork`, `allocateProtection`, and SI/SIR `stepOutbreak` |
+| `NetworkAtlasCore.lean` | Data model, SI/SIR conservation laws, Protection & CRN monotonicity theorems, `hashU32` domain-injectivity & golden vectors (28 universal + 4 behavioral witnesses) |
+| `NetworkAtlasReplay.lean` | Pure Lean 4 replay of `mulberry32`, `binomialDegree`, `shuffle`, `buildNetwork`, `allocateProtection`, `v4` infection-age counter-based `stepOutbreakCounter`, and legacy `v1`–`v3` `stepOutbreakLegacy` |
 | `JsonLite.lean` | Fuel-bounded RFC 8259 JSON parser preserving exact decimal lexemes |
-| `NetworkAtlasCertifier.lean` | CLI binary supporting `version: 1`, `2`, and `3` (`certify-scenario`, `certify-experiment`, `certify-csv`, `certify-replay`, `certify-experiment-replay`) |
-| `ci-verify.mjs` | Cross-platform CI runner: generates fresh preset, boundary (`1000 vs 10`), and v2 Protection/SIR exports from `../src/model.js` and runs Gates 2–8 |
+| `NetworkAtlasCertifier.lean` | CLI binary supporting `version: 1`, `2`, `3`, and `4` (`certify-scenario`, `certify-experiment`, `certify-csv`, `certify-replay`, `certify-experiment-replay`) |
+| `ci-verify.mjs` | Cross-platform CI runner: generates fresh `v4` preset, boundary (`1000 vs 10`), Protection/SIR, and coupled SI/SIR CRN monotonicity exports from `../src/model.js` and runs Gates 2–8 |
 
 ## Scope note
 

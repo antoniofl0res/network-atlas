@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PRESETS, MAX_STEPS, buildNetwork, stepOutbreak, resetOutbreak, getMetrics,
+  PRESETS, MAX_STEPS, SCHEMA_VERSION, OUTBREAK_PRNG_ID, DOMAIN_TX, DOMAIN_REC,
+  buildNetwork, stepOutbreak, resetOutbreak, getMetrics,
   toggleInitialInfection, balanceMixing, meanField, log10ToProbability,
   probabilityToLog10, log10ToPrevalence, prevalenceToLog10, LOG10_PREVALENCE_ZERO,
-  formatProbability, mulberry32, binomialDegree,
+  formatProbability, mulberry32, binomialDegree, mix32, hashU32, uniformDraw,
 } from '../src/model.js';
 
 function edgeKey(edge) {
@@ -92,20 +93,35 @@ test('discordant metric counts exactly the infectious–susceptible ties', () =>
   assert.equal(getMetrics(network).discordantEdges, expected());
 });
 
-test('reset restores the exact initial state and random sequence', () => {
+test('reset restores the exact initial state and outbreak trajectory', () => {
   const network = buildNetwork(PRESETS.caregiverBridge, 9981);
   const initial = network.nodes.map((node) => node.infected);
-  const initialRandomState = network.random.getState();
+  const initialRandomState = network.randomState;
   for (let i = 0; i < 5; i += 1) stepOutbreak(network);
   const firstRun = network.nodes.map((node) => node.infectedAt);
-  assert.notEqual(network.random.getState(), initialRandomState);
+  assert.equal(network.randomState, initialRandomState);
   resetOutbreak(network);
   assert.deepEqual(network.nodes.map((node) => node.infected), initial);
   assert.equal(network.step, 0);
   assert.equal(network.history.length, 1);
-  assert.equal(network.random.getState(), initialRandomState);
+  assert.equal(network.randomState, initialRandomState);
   for (let i = 0; i < 5; i += 1) stepOutbreak(network);
   assert.deepEqual(network.nodes.map((node) => node.infectedAt), firstRun);
+});
+
+test('counter-based hash is deterministic, domain-separated, asymmetric, and in [0, 1)', () => {
+  assert.equal(SCHEMA_VERSION, 4);
+  assert.equal(OUTBREAK_PRNG_ID, 'counter-fmix32-age-v1');
+  const h0 = hashU32(0, 0, 0, 0, 0);
+  assert.notEqual(h0, 0, 'Weyl constant avoids fmix32 zero fixed point');
+  assert.equal(hashU32(42, DOMAIN_TX, 3, 7, 11), hashU32(42, DOMAIN_TX, 3, 7, 11));
+  assert.notEqual(hashU32(42, DOMAIN_TX, 3, 7, 11), hashU32(42, DOMAIN_REC, 3, 7, 11));
+  assert.notEqual(hashU32(42, DOMAIN_TX, 3, 7, 11), hashU32(42, DOMAIN_TX, 3, 11, 7));
+  assert.equal(mix32(0), 0);
+  for (let i = 0; i < 64; i += 1) {
+    const u = uniformDraw(0x9e3779b9, DOMAIN_TX, i, i * 3, i * 7 + 1);
+    assert.ok(u >= 0 && u < 1);
+  }
 });
 
 test('PRNG state advances and can resume the exact random sequence', () => {
@@ -282,4 +298,94 @@ test('infectionEvents records exact transmission tree and clears on reset', () =
   }
   resetOutbreak(net);
   assert.equal(net.infectionEvents.length, 0);
+});
+
+test('CRN infection-age coupling: protection is strictly monotone pathwise for both SI and SIR', () => {
+  const budgets = [0, 20, 60, 120];
+  for (const recoveryRate of [0, 0.25]) {
+    for (const protectionDirection of ['in', 'out']) {
+      for (const protectionRule of ['random', 'highest-degree', 'bridge']) {
+        const nets = budgets.map((protectionBudget) => buildNetwork({
+          ...PRESETS.caregiverBridge,
+          nA: 120,
+          nB: 40,
+          protectionBudget,
+          protectionRule,
+          protectionDirection,
+          recoveryRate,
+        }, 321163));
+        for (let step = 0; step < 15; step += 1) {
+          for (const net of nets) stepOutbreak(net);
+          for (let b = 0; b < nets.length - 1; b += 1) {
+            const lessProt = nets[b];
+            const moreProt = nets[b + 1];
+            for (let id = 0; id < lessProt.nodes.length; id += 1) {
+              const nLess = lessProt.nodes[id];
+              const nMore = moreProt.nodes[id];
+              if (nMore.everInfected) {
+                assert.equal(
+                  nLess.everInfected,
+                  true,
+                  `r=${recoveryRate} dir=${protectionDirection} rule=${protectionRule} step=${step + 1} node=${id}`,
+                );
+                assert.ok(
+                  nMore.infectedAt >= nLess.infectedAt,
+                  'infection time must not advance under more protection',
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test('CRN infection-age coupling: pA/pB and recoveryRate are strictly monotone pathwise', () => {
+  const lowP = buildNetwork({ ...PRESETS.caregiverBridge, nA: 120, nB: 40, pA: 0.08, pB: 0.08, recoveryRate: 0.2 }, 7777);
+  const highP = buildNetwork({ ...PRESETS.caregiverBridge, nA: 120, nB: 40, pA: 0.20, pB: 0.20, recoveryRate: 0.2 }, 7777);
+  const lowR = buildNetwork({ ...PRESETS.caregiverBridge, nA: 120, nB: 40, pA: 0.15, pB: 0.15, recoveryRate: 0.1 }, 7777);
+  const highR = buildNetwork({ ...PRESETS.caregiverBridge, nA: 120, nB: 40, pA: 0.15, pB: 0.15, recoveryRate: 0.35 }, 7777);
+  for (let step = 0; step < 15; step += 1) {
+    stepOutbreak(lowP);
+    stepOutbreak(highP);
+    stepOutbreak(lowR);
+    stepOutbreak(highR);
+    for (let id = 0; id < lowP.nodes.length; id += 1) {
+      if (lowP.nodes[id].everInfected) {
+        assert.equal(highP.nodes[id].everInfected, true);
+        assert.ok(lowP.nodes[id].infectedAt >= highP.nodes[id].infectedAt);
+      }
+      if (highR.nodes[id].everInfected) {
+        assert.equal(lowR.nodes[id].everInfected, true);
+        assert.ok(highR.nodes[id].infectedAt >= lowR.nodes[id].infectedAt);
+      }
+    }
+  }
+});
+
+test('transmissions deduplicate recipients and are invariant to neighbor list order', () => {
+  const netA = buildNetwork({ ...PRESETS.caregiverBridge, nA: 80, nB: 40, pA: 0.4, pB: 0.4, recoveryRate: 0.15 }, 4242);
+  const netB = buildNetwork({ ...PRESETS.caregiverBridge, nA: 80, nB: 40, pA: 0.4, pB: 0.4, recoveryRate: 0.15 }, 4242);
+  for (const node of netB.nodes) node.neighbors.reverse();
+  for (let step = 0; step < 8; step += 1) {
+    const txA = stepOutbreak(netA);
+    const txB = stepOutbreak(netB);
+    assert.equal(new Set(txA.map((t) => t.node.id)).size, txA.length, 'each newly infected node appears once');
+    assert.deepEqual(
+      txA.map((t) => [t.node.id, t.source.id]),
+      txB.map((t) => [t.node.id, t.source.id]),
+      'transmission sources are independent of neighbor iteration order',
+    );
+  }
+});
+
+test('boundary transmission probabilities p = 0 and p = 1 behave exactly', () => {
+  const zeroP = buildNetwork({ ...PRESETS.equal, nA: 40, nB: 40, pA: 0, pB: 0 }, 101);
+  assert.equal(stepOutbreak(zeroP).length, 0);
+
+  const oneP = buildNetwork({ ...PRESETS.equal, nA: 40, nB: 40, pA: 1, pB: 1 }, 101);
+  const expected = oneP.nodes.filter((n) => !n.infected && n.neighbors.some((nb) => nb.infected)).length;
+  const tx = stepOutbreak(oneP);
+  assert.equal(tx.length, expected);
 });

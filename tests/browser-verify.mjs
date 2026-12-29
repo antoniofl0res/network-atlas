@@ -145,7 +145,8 @@ try {
   assert.equal(experimentDownload.suggestedFilename(), `network-atlas-experiment-seed-${experimentState.seed}-3r-5s.json`);
   const experiment = JSON.parse(await readFile(await experimentDownload.path(), 'utf8'));
   assert.equal(experiment.format, 'network-atlas-repeated-experiment');
-  assert.equal(experiment.version, 3);
+  assert.equal(experiment.version, 4);
+  assert.equal(experiment.scenario.prng, 'counter-fmix32-age-v1');
   assert.ok(!Number.isNaN(Date.parse(experiment.exportedAt)));
   assert.deepEqual(experiment.scenario.parameters, experimentState.params);
   assert.equal(experiment.scenario.baseSeed, experimentState.seed);
@@ -160,7 +161,8 @@ try {
     assert.equal(replicate.history[0].t, 0);
     assert.equal(replicate.history[5].t, 5);
     assert.ok(Array.isArray(replicate.initialInfectedIds));
-    assert.ok(Number.isFinite(replicate.finalRandomState));
+    assert.ok(Number.isFinite(replicate.initialRandomState));
+    assert.equal(replicate.finalRandomState, undefined);
     assert.ok(Number.isFinite(replicate.finalMetrics.gap));
   }
   assert.ok(Number.isFinite(experiment.summary.meanGap));
@@ -280,13 +282,15 @@ try {
   assert.equal(scenarioDownload.suggestedFilename(), `network-atlas-scenario-seed-${current.seed}-step-2.json`);
   const scenario = JSON.parse(await readFile(await scenarioDownload.path(), 'utf8'));
   assert.equal(scenario.format, 'network-atlas-scenario');
-  assert.equal(scenario.version, 3);
+  assert.equal(scenario.version, 4);
+  assert.equal(scenario.scenario.prng, 'counter-fmix32-age-v1');
   assert.ok(!Number.isNaN(Date.parse(scenario.exportedAt)));
   assert.equal(scenario.scenario.seed, current.seed);
   assert.equal(scenario.scenario.maximumSteps, 500);
   assert.deepEqual(scenario.scenario.parameters, current.params);
   assert.equal(scenario.current.step, current.step);
-  assert.equal(scenario.current.randomState, current.randomState);
+  assert.equal(scenario.initialConditions.randomState, current.randomState);
+  assert.equal(scenario.current.randomState, undefined);
   assert.deepEqual(scenario.current.metrics, current.metrics);
   assert.equal(scenario.history.length, current.step + 1);
   assert.equal(scenario.network.nodes.length, current.params.nA + current.params.nB);

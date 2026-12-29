@@ -25,19 +25,19 @@ An interactive 3D contact-network infection simulator built to teach how startin
   - **Blocking direction:** **In** (blocks acquisition — PrEP/vaccine-like, assigned among initially susceptible people) or **Out** (blocks onward transmission — U=U/source-control-like, assigned preemptively across all nodes).
   - Rendered with emerald rings in 3D; live frontier highlights only active transmitting → acquirable ties.
 - **Chronic SI or SIR recovery:** `recoveryRate` from `0%` (chronic SI, zero extra PRNG draws) up to `50%` per step (`S → I → R` with permanent immunity, muted-slate recovered nodes in 3D, and monotone cumulative ever-infected curves).
-- **Reproducible PRNG & repeated experiments:** Seeded `mulberry32` generator with deterministic resets, up to `500` synchronous steps, and a Web Worker runner (`src/experiment-worker.js`) for up to `100` replicates × `500` steps reporting mean gap and 5th–95th percentile intervals.
-- **Inspectable exports (`version: 3`):**
+- **Reproducible PRNG & paired counterfactuals (CRN):** Network construction and initial seeding use `mulberry32(seed)`. Outbreak transmissions and recoveries use a stateless infection-age counter-based PRNG (`counter-fmix32-age-v1`, iterative Murmur3 `fmix32` keyed on `(streamKey, domain, age, sourceId, targetId)` / `(streamKey, domain, age, nodeId, 0)`), giving strict Common Random Numbers (CRN) and pathwise monotonicity across paired `protectionBudget`, `pA`/`pB`, and `recoveryRate` counterfactuals in both SI and SIR. Up to `500` synchronous steps, plus a Web Worker runner (`src/experiment-worker.js`) for up to `100` replicates × `500` steps reporting mean gap and 5th–95th percentile intervals.
+- **Inspectable exports (`version: 4`):**
   - Trajectory **CSV** (`step,new_infection_A,new_infection_B,total_infected_A,total_infected_B`)
-  - Complete **scenario JSON** (`network-atlas-scenario`, v3 — full graph, per-node protection/SIR state/risk/exposure, `infectionEvents` `[{step, nodeId, sourceId}]` transmission tree, PRNG states, metrics, mean-field reference, and history)
-  - **Repeated-experiment JSON** (`network-atlas-repeated-experiment`, v3 — per-replicate states, `protectedIds`, `finalInfectedIds`, `finalRecoveredIds`, `infectionEvents`, histories, and summary statistics)
+  - Complete **scenario JSON** (`network-atlas-scenario`, v4 — full graph, per-node protection/SIR state/risk/exposure, `infectionEvents` `[{step, nodeId, sourceId}]` transmission tree, `scenario.prng` & immutable `initialConditions.randomState` stream key, metrics, mean-field reference, and history)
+  - **Repeated-experiment JSON** (`network-atlas-repeated-experiment`, v4 — per-replicate `initialRandomState`, `protectedIds`, `finalInfectedIds`, `finalRecoveredIds`, `infectionEvents`, histories, optional `scenario.description`, and summary statistics)
 
 ## Verification
 
 CI-verified against a zero-dependency **Lean 4** reference engine on every commit — see [`certifier/README.md`](certifier/README.md).
 
-- **Universal invariants** proved in pure Lean 4 core (`packages = []`, pinned `leanprover/lean4:v4.37.1`, zero escape hatches): edge symmetry and partition conservation, SI & SIR compartment conservation (`S + I + R = n`, `everInfected = I + R = initial + cumulative`), `prevalence ≥ cumulativeRate`, monotonicity, `In`-protection zero-risk, clamped budget bounds, stub-conservation parity, and finite-float guards.
-- **Bit-exact differential replay (`v1`, `v2`, `v3`):** Rebuilds all 5 presets, a `1,000 vs 10` minority boundary, 4 Protection + SIR scenarios, and repeated experiments from `(seed, parameters)` directly in Lean and verifies exact `UInt32` PRNG states, edges, degree targets, `protected`, `infectedAt`, `recoveredAt`, `infectionEvents` transmission trees, and unmatched stub counts.
-- **Adversarial & error gates:** Automated checks confirm `NaN`/`Inf` rejection, empty/header-only rejection, malformed input exit codes (`2`), and named violation detection (`1`) on 16 mutated exports.
+- **Universal invariants** proved in pure Lean 4 core (`packages = []`, pinned `leanprover/lean4:v4.37.1`, zero escape hatches): edge symmetry and partition conservation, SI & SIR compartment conservation (`S + I + R = n`, `everInfected = I + R = initial + cumulative`), `prevalence ≥ cumulativeRate`, monotonicity, `In`-protection zero-risk, clamped budget bounds, stub-conservation parity, `hashU32` domain-tag injectivity & golden-vector bit-exactness, CRN step monotonicity, and finite-float guards.
+- **Bit-exact differential replay (`v1`–`v4`):** Rebuilds all 5 presets, a `1,000 vs 10` minority boundary, 4 Protection + SIR scenarios, coupled SI/SIR CRN monotonicity pairs, and repeated experiments from `(seed, parameters)` directly in Lean and verifies exact `UInt32` stream keys, edges, degree targets, `protected`, `infectedAt`, `recoveredAt`, `infectionEvents` transmission trees, and unmatched stub counts.
+- **Adversarial & error gates:** Automated checks confirm `NaN`/`Inf` rejection, empty/header-only rejection, malformed input exit codes (`2`), and named violation detection (`1`) on 18 mutated exports.
 
 > **Scope note:** Floating-point transmission and recovery thresholds are verified empirically with explicit `NaN`/`Inf` rejection and `≤ 1e-12` boundary-draw monitoring. This is dataset-relative bit-exact replay plus universal structural invariants—not a proved Lean↔JavaScript `Float64` equivalence theorem—and excludes the WebGL/UI layer (`src/scene.js`, `src/main.js`).
 
@@ -45,7 +45,7 @@ CI-verified against a zero-dependency **Lean 4** reference engine on every commi
 
 ```bash
 npm ci
-npm test      # 25 Node unit tests (tests/model.test.js)
+npm test      # 30 Node unit tests (tests/model.test.js)
 npm run dev   # Vite dev server
 npm run build # Production bundle in dist/
 ```
@@ -59,7 +59,8 @@ node certifier/ci-verify.mjs
 
 ## Known modeling notes
 
-- `initialConditions.randomState` stores the signed 32-bit JS result of `seed ^ 0x9e3779b9`, whereas `current.randomState` / `finalRandomState` stores the unsigned `>>> 0` value. Both represent the same 32 bits.
+- `network.randomState` (`initialConditions.randomState` / `replicates[i].initialRandomState`) stores the unsigned 32-bit outbreak stream key `(seed ^ 0x9e3779b9) >>> 0`. Legacy `v1`–`v3` exports remain replay-compatible in the Lean 4 certifier.
+- Multi-source transmissions within a single step select the hitting neighbor with the smallest uniform draw `u` (breaking exact $2^{-32}$ ties by lowest `source.id`), ensuring unbiased, neighbor-order-independent `infectionEvents` source attribution.
 - `buildNetwork` balances stub parity against Group A only; when total target stubs are odd, Group B has at least one unmatched stub (`sum(degreeTarget) = 2|E| + unmatched`).
 - When Protected Slots or SIR recovery are active, the mean-field panel displays the **Unprotected SI baseline** for comparison against the live network.
 
