@@ -7,7 +7,7 @@ import { Chart, registerables } from 'chart.js';
 import {
   createIcons, Waypoints, FlaskConical, BookOpen, RefreshCw, ChevronDown, Sigma,
   Scan, CircleHelp, MousePointer2, Play, Pause, StepForward, RotateCcw, Download,
-  UserRound, Plus, X, BarChart3, FileJson,
+  UserRound, Plus, X, BarChart3, FileJson, Camera,
 } from 'lucide';
 import {
   PRESETS, MAX_STEPS, SCHEMA_VERSION, OUTBREAK_PRNG_ID,
@@ -20,7 +20,7 @@ import { NetworkScene } from './scene.js';
 Chart.register(...registerables);
 Chart.defaults.font.family = "'Manrope Variable', sans-serif";
 Chart.defaults.color = '#5b716d';
-const icons = { Waypoints, FlaskConical, BookOpen, RefreshCw, ChevronDown, Sigma, Scan, CircleHelp, MousePointer2, Play, Pause, StepForward, RotateCcw, Download, UserRound, Plus, X, BarChart3, FileJson };
+const icons = { Waypoints, FlaskConical, BookOpen, RefreshCw, ChevronDown, Sigma, Scan, CircleHelp, MousePointer2, Play, Pause, StepForward, RotateCcw, Download, UserRound, Plus, X, BarChart3, FileJson, Camera };
 const refreshIcons = () => createIcons({ icons, attrs: { 'stroke-width': 1.8, 'aria-hidden': 'true' } });
 refreshIcons();
 
@@ -79,6 +79,7 @@ function initScene() {
     console.error('Unable to initialize the 3D renderer:', error);
     $('sceneLoading').innerHTML = '<strong>3D rendering is unavailable in this browser.</strong><span>The simulation, charts, and individual controls remain available.</span>';
     $('sceneNavigation').classList.add('hidden');
+    $('snapshotBtn').disabled = true;
   }
 }
 
@@ -483,6 +484,21 @@ function downloadScenario() {
   showToast(`Complete scenario downloaded at step ${network.step}.`);
 }
 
+async function downloadSnapshot() {
+  if (!state.scene || !state.network) {
+    showToast('3D snapshot is unavailable without an active 3D scene.');
+    return;
+  }
+  try {
+    const blob = await state.scene.captureSnapshot();
+    downloadBlob(blob, `network-atlas-snapshot-seed-${state.seed}-step-${state.network.step}.png`);
+    showToast(`3D snapshot downloaded at step ${state.network.step}.`);
+  } catch (error) {
+    console.error('Unable to capture 3D snapshot:', error);
+    showToast('Unable to capture 3D snapshot.');
+  }
+}
+
 let toastTimer;
 function showToast(message) {
   clearTimeout(toastTimer);
@@ -721,6 +737,7 @@ $('toggleInfectionBtn').addEventListener('click', toggleSelectedInfection);
 $('clearSelectionBtn').addEventListener('click', clearSelection);
 $('downloadBtn').addEventListener('click', downloadCSV);
 $('downloadScenarioBtn').addEventListener('click', downloadScenario);
+$('snapshotBtn').addEventListener('click', downloadSnapshot);
 $('openModelBtn').addEventListener('click', () => openDialog($('modelDialog')));
 $('openExperimentBtn').addEventListener('click', () => openDialog($('experimentDialog')));
 $('runExperimentBtn').addEventListener('click', runExperiment);

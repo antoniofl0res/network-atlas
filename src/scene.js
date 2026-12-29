@@ -543,6 +543,79 @@ export class NetworkScene {
     };
   }
 
+  captureSnapshot() {
+    this.renderer.render(this.scene, this.camera);
+    this.positionLabels();
+
+    const glCanvas = this.renderer.domElement;
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = glCanvas.width;
+    outCanvas.height = glCanvas.height;
+    const ctx = outCanvas.getContext('2d');
+    if (!ctx) return Promise.reject(new Error('Failed to create snapshot canvas context.'));
+
+    ctx.drawImage(glCanvas, 0, 0);
+
+    if (this.network && this.display.labels) {
+      const scaleX = outCanvas.width / Math.max(1, this.container.clientWidth);
+      const scaleY = outCanvas.height / Math.max(1, this.container.clientHeight);
+      const fontSize = Math.round(10 * scaleY);
+      const padX = 8 * scaleX;
+      const padY = 4 * scaleY;
+      const radius = 6 * scaleY;
+      const borderWidth = Math.max(1, Math.round(scaleY));
+      const accents = ['#ff8d70', '#70d1ed'];
+      const points = [new THREE.Vector3(-3.15, 2.85, 0), new THREE.Vector3(3.15, 2.85, 0)];
+
+      ctx.save();
+      ctx.font = `600 ${fontSize}px "IBM Plex Mono", ui-monospace, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      points.forEach((point, index) => {
+        const text = this.labels[index]?.textContent?.trim();
+        if (!text) return;
+        point.project(this.camera);
+        if (point.z > 1) return;
+
+        const cx = (point.x * 0.5 + 0.5) * outCanvas.width;
+        const cy = (-point.y * 0.5 + 0.5) * outCanvas.height;
+        const textWidth = ctx.measureText(text).width;
+        const boxW = textWidth + padX * 2;
+        const boxH = fontSize + padY * 2;
+        const x = cx - boxW / 2;
+        const y = cy - boxH / 2;
+
+        ctx.beginPath();
+        ctx.roundRect(x, y, boxW, boxH, radius);
+        ctx.fillStyle = 'rgba(16, 43, 48, 0.78)';
+        ctx.fill();
+        ctx.lineWidth = borderWidth;
+        ctx.strokeStyle = 'rgba(220, 234, 230, 0.16)';
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.strokeStyle = accents[index];
+        ctx.lineWidth = borderWidth;
+        ctx.moveTo(x + radius, y + boxH - borderWidth / 2);
+        ctx.lineTo(x + boxW - radius, y + boxH - borderWidth / 2);
+        ctx.stroke();
+
+        ctx.fillStyle = '#e5efec';
+        ctx.fillText(text, cx, cy);
+      });
+
+      ctx.restore();
+    }
+
+    return new Promise((resolve, reject) => {
+      outCanvas.toBlob((blob) => {
+        if (blob) resolve(blob);
+        else reject(new Error('Failed to encode snapshot PNG.'));
+      }, 'image/png');
+    });
+  }
+
   dispose() {
     this.renderer.setAnimationLoop(null);
     this.resizeObserver.disconnect();
