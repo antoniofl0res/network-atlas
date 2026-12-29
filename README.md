@@ -13,11 +13,11 @@ An interactive 3D contact-network infection simulator built to teach how startin
 ## Features
 
 - **Five built-in scenarios** (`src/model.js`):
-  - *Different starting conditions* (`mixing`)
-  - *Population-proportional mixing* (`random`)
-  - *Unequal contacts & transmission* (`unequal`)
-  - *Equal-parameter baseline* (`equal`)
-  - *High prevalence in a small group* (`minority`)
+  - *Measles under-vaccinated pocket (SIR)* (`measlesPocket`)
+  - *Respiratory caregiver–facility bridge (SIR)* (`caregiverBridge`)
+  - *2022 mpox extreme-activity tail (SIR)* (`mpoxTail`)
+  - *Concentrated HIV / STI core (SI)* (`hivCore`)
+  - *Equal-parameter baseline (SI)* (`equal`)
 - **Population & contact controls:** `10–1,000` people per group (`step 10`, supporting up to `100:1` minority-group ratios), independent `Binomial(4k, 0.25)` target degrees (mean `k`), reciprocal cross-group mixing, and $\log_{10}(\%)$ sliders for both **initially infected** (`0%` + `0.1%–100%`) and **per-contact acquisition risk** (`0.01%–100%`).
 - **Protected slots (Budget × Rule × Direction):**
   - **Budget:** fixed count of `0–500` protected nodes (clamped to eligible nodes).
@@ -33,7 +33,7 @@ An interactive 3D contact-network infection simulator built to teach how startin
 
 ## Verification
 
-CI-verified against a zero-dependency **Lean 4** reference engine on every commit — see [`certifier/README.md`](certifier/README.md).
+CI-verified on every commit via both a **Vite build + Playwright browser suite** (`.github/workflows/ci-build-and-browser.yml`) and a zero-dependency **Lean 4** reference engine (`.github/workflows/lean-certify.yml`) — see [`certifier/README.md`](certifier/README.md).
 
 - **Universal invariants** proved in pure Lean 4 core (`packages = []`, pinned `leanprover/lean4:v4.37.1`, zero escape hatches): edge symmetry and partition conservation, SI & SIR compartment conservation (`S + I + R = n`, `everInfected = I + R = initial + cumulative`), `prevalence ≥ cumulativeRate`, monotonicity, `In`-protection zero-risk, clamped budget bounds, stub-conservation parity, `hashU32` domain-tag injectivity & golden-vector bit-exactness, CRN step monotonicity, and finite-float guards.
 - **Bit-exact differential replay (`v1`–`v4`):** Rebuilds all 5 presets, a `1,000 vs 10` minority boundary, 4 Protection + SIR scenarios, coupled SI/SIR CRN monotonicity pairs, and repeated experiments from `(seed, parameters)` directly in Lean and verifies exact `UInt32` stream keys, edges, degree targets, `protected`, `infectedAt`, `recoveredAt`, `infectionEvents` transmission trees, and unmatched stub counts.
