@@ -389,3 +389,30 @@ test('boundary transmission probabilities p = 0 and p = 1 behave exactly', () =>
   const tx = stepOutbreak(oneP);
   assert.equal(tx.length, expected);
 });
+
+test('localSaturation measures directed share of active infectious contacts already infected or recovered', () => {
+  const zeroInf = buildNetwork({ ...PRESETS.equal, nA: 20, nB: 20, cA: 0, cB: 0 }, 101);
+  const mZero = getMetrics(zeroInf);
+  assert.equal(mZero.localSaturation, null);
+  assert.equal(mZero.A.localSaturation, null);
+  assert.equal(mZero.B.localSaturation, null);
+
+  const allInf = buildNetwork({ ...PRESETS.equal, nA: 20, nB: 20, cA: 1, cB: 1, kA: 4, kB: 4 }, 202);
+  const mAll = getMetrics(allInf);
+  assert.equal(mAll.localSaturation, 1);
+  assert.equal(mAll.A.localSaturation, 1);
+  assert.equal(mAll.B.localSaturation, 1);
+
+  const sirNet = buildNetwork({ ...PRESETS.caregiverBridge, recoveryRate: 0.15 }, 303);
+  for (let i = 0; i < 6; i += 1) stepOutbreak(sirNet);
+  const mSir = getMetrics(sirNet);
+  let stubs = 0;
+  let sat = 0;
+  for (const node of sirNet.nodes) {
+    if (!node.infected) continue;
+    stubs += node.neighbors.length;
+    sat += node.neighbors.filter((nb) => nb.everInfected).length;
+  }
+  assert.equal(mSir.localSaturation, stubs ? sat / stubs : null);
+  assert.ok(mSir.localSaturation > 0 && mSir.localSaturation <= 1);
+});
