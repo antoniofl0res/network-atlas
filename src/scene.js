@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { isEdgeDiscordant } from './model.js';
+import { isEdgeDiscordant, getEffectiveProtectionConfig } from './model.js';
 
 const COLORS = {
   background: 0x102b30,
@@ -9,6 +9,9 @@ const COLORS = {
   B: { susceptible: 0x4e8ba0, initial: 0x70d1ed, acquired: 0xb2e9f8 },
   recovered: 0x6f8488,
   protected: 0x34d399,
+  protectedIn: 0x34d399,
+  protectedOut: 0x38bdf8,
+  protectedBoth: 0xc084fc,
   glow: 0xffd77d,
 };
 
@@ -198,7 +201,7 @@ export class NetworkScene {
     this.dynamic.add(this.halos);
 
     const ringGeometry = new THREE.TorusGeometry(0.115, 0.018, 6, 16);
-    const ringMaterial = new THREE.MeshBasicMaterial({ color: COLORS.protected, transparent: true, opacity: 0.9, depthWrite: false });
+    const ringMaterial = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9, depthWrite: false });
     this.protectedRings = new THREE.InstancedMesh(ringGeometry, ringMaterial, network.nodes.length);
     this.protectedRings.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     this.dynamic.add(this.protectedRings);
@@ -319,10 +322,9 @@ export class NetworkScene {
     let offset = 0;
     this.frontierCount = 0;
     this.frontierVisibleCount = 0;
-    const dir = this.network.params.protectionDirection || 'in';
-    const eff = this.network.params.protectionEffectiveness ?? 1;
+    const cfg = getEffectiveProtectionConfig(this.network.params);
     for (const edge of this.network.edges) {
-      if (!isEdgeDiscordant(edge, dir, eff)) continue;
+      if (!isEdgeDiscordant(edge, cfg.direction, cfg.direction === 'out' ? cfg.outEff : cfg.inEff, cfg.outEff)) continue;
       this.frontierCount += 1;
       if (this.selectedId !== null && edge.a.id !== this.selectedId && edge.b.id !== this.selectedId) continue;
       for (const node of [edge.a, edge.b]) {
@@ -405,6 +407,7 @@ export class NetworkScene {
     this.halos.instanceMatrix.needsUpdate = true;
 
     let protCount = 0;
+    const isBoth = (this.network.params.protectionDirection || 'in') === 'both';
     this.network.nodes.forEach((node, index) => {
       const inFocus = !focusIds || focusIds.has(node.id);
       const show = node.protected && inFocus;
@@ -412,8 +415,21 @@ export class NetworkScene {
       const scale = show ? (node.id === this.selectedId ? 1.55 : 1.0) : 0;
       matrix.compose(node.position, quaternion, scaleVector.setScalar(scale));
       this.protectedRings.setMatrixAt(index, matrix);
+      if (isBoth) {
+        color.setHex(
+          node.protectedIn && node.protectedOut
+            ? COLORS.protectedBoth
+            : node.protectedOut
+              ? COLORS.protectedOut
+              : COLORS.protectedIn,
+        );
+      } else {
+        color.setHex(COLORS.protected);
+      }
+      this.protectedRings.setColorAt(index, color);
     });
     this.protectedRings.instanceMatrix.needsUpdate = true;
+    if (this.protectedRings.instanceColor) this.protectedRings.instanceColor.needsUpdate = true;
     this.protectedRings.visible = protCount > 0;
 
     const selected = this.network.nodes[this.selectedId];

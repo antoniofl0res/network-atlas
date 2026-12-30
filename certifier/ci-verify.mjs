@@ -78,6 +78,8 @@ function buildScenarioPayload(name, params, seed, steps) {
         randomState: network.randomState,
         infectedIds: network.nodes.filter((node) => node.initial).map((node) => node.id),
         protectedIds: network.nodes.filter((node) => node.protected).map((node) => node.id),
+        protectedInIds: network.nodes.filter((node) => node.protectedIn).map((node) => node.id),
+        protectedOutIds: network.nodes.filter((node) => node.protectedOut).map((node) => node.id),
         initialEdges: network.initialEdges.map(([a, b]) => [a, b]),
         prevalence: initialPrevalence,
       },
@@ -105,6 +107,8 @@ function buildScenarioPayload(name, params, seed, steps) {
           infectedAt: node.infectedAt,
           recoveredAt: node.recoveredAt,
           protected: node.protected,
+          protectedIn: node.protectedIn,
+          protectedOut: node.protectedOut,
           exposure: node.exposure,
           infectiousNeighbors: node.infectiousNeighbors,
           risk: node.risk,
@@ -266,6 +270,9 @@ try {
     ['v5_zero_eff', { ...PRESETS.caregiverBridge, protectionBudget: 100, protectionRule: 'random', protectionDirection: 'in', protectionEffectiveness: 0, recoveryRate: 0 }],
     ['v6_dynamic_si', { ...PRESETS.hivCore, edgeChurn: 0.25 }],
     ['v6_dynamic_sir', { ...PRESETS.caregiverBridge, protectionBudget: 100, protectionRule: 'bridge', protectionDirection: 'in', protectionEffectiveness: 0.75, recoveryRate: 0.10, edgeChurn: 0.30 }],
+    ['v7_both_leaky_sir', { ...PRESETS.caregiverBridge, protectionDirection: 'both', protectionInBudget: 100, protectionInRule: 'highest-degree', protectionInEffectiveness: 0.75, protectionOutBudget: 80, protectionOutRule: 'bridge', protectionOutEffectiveness: 0.65, recoveryRate: 0.12 }],
+    ['v7_both_random_si', { ...PRESETS.hivCore, protectionDirection: 'both', protectionInBudget: 120, protectionInRule: 'random', protectionInEffectiveness: 0.85, protectionOutBudget: 90, protectionOutRule: 'random', protectionOutEffectiveness: 0.9 }],
+    ['v7_both_dynamic_si', { ...PRESETS.hivCore, protectionDirection: 'both', protectionInBudget: 80, protectionInRule: 'highest-degree', protectionInEffectiveness: 0.7, protectionOutBudget: 60, protectionOutRule: 'bridge', protectionOutEffectiveness: 0.8, edgeChurn: 0.25 }],
   ];
   let sirScenario = null;
   for (const [tag, v2p] of v2Cases) {

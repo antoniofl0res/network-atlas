@@ -110,7 +110,7 @@ test('reset restores the exact initial state and outbreak trajectory', () => {
 });
 
 test('counter-based hash is deterministic, domain-separated, asymmetric, and in [0, 1)', () => {
-  assert.equal(SCHEMA_VERSION, 6);
+  assert.equal(SCHEMA_VERSION, 7);
   assert.equal(OUTBREAK_PRNG_ID, 'counter-fmix32-age-v1');
   assert.equal(OUTBREAK_PRNG_DYNAMIC_ID, 'counter-fmix32-step-v1');
   const h0 = hashU32(0, 0, 0, 0, 0);
@@ -710,3 +710,133 @@ test('contact turnover reduces artificial localSaturation on clustered chronic S
     `expected lower mean localSaturation with churn (${(churnSatSum / steps).toFixed(3)}) than static (${(staticSatSum / steps).toFixed(3)})`,
   );
 });
+
+test('Both mode: independent In (!initial) and Out (all nodes) allocation, count-balance telemetry, and decoupled PRNG streams', () => {
+  const base = {
+    ...PRESETS.caregiverBridge,
+    nA: 120,
+    nB: 60,
+    protectionDirection: 'both',
+    protectionInRule: 'random',
+    protectionOutRule: 'random',
+    protectionInEffectiveness: 0.7,
+    protectionOutEffectiveness: 0.8,
+  };
+  const net0 = buildNetwork({ ...base, protectionInBudget: 0, protectionOutBudget: 50 }, 5150);
+  const net1 = buildNetwork({ ...base, protectionInBudget: 40, protectionOutBudget: 50 }, 5150);
+  const net2 = buildNetwork({ ...base, protectionInBudget: 40, protectionOutBudget: 0 }, 5150);
+
+  // Decoupled PRNG: changing In budget from 0 -> 40 must NOT perturb Out allocation
+  const outIds0 = net0.nodes.filter((n) => n.protectedOut).map((n) => n.id);
+  const outIds1 = net1.nodes.filter((n) => n.protectedOut).map((n) => n.id);
+  assert.deepEqual(outIds0, outIds1, 'In budget change must not perturb Out random draw');
+
+  // Decoupled PRNG: changing Out budget from 0 -> 50 must NOT perturb In allocation
+  const inIds1 = net1.nodes.filter((n) => n.protectedIn).map((n) => n.id);
+  const inIds2 = net2.nodes.filter((n) => n.protectedIn).map((n) => n.id);
+  assert.deepEqual(inIds1, inIds2, 'Out budget change must not perturb In random draw');
+
+  // Eligibility & telemetry invariants
+  for (const node of net1.nodes) {
+    if (node.protectedIn) assert.equal(node.initial, false, 'In-protected node cannot be initially infected');
+    assert.equal(node.protected, node.protectedIn || node.protectedOut, 'protected is union of In and Out');
+  }
+  const m = getMetrics(net1);
+  assert.equal(m.protectedInTotal, 40);
+  assert.equal(m.protectedOutTotal, 50);
+  assert.equal(m.protectedInTotal + m.protectedOutTotal - m.protectedBothTotal, m.protectedTotal);
+  assert.equal(m.protectedOutInitialTotal + m.protectedOutLatentTotal, m.protectedOutTotal);
+});
+
+test('Both mode: combined leaky risk formula p_g(1-e_in)(1-e_out), breakthroughs, and toggleInitialInfection semantics', () => {
+  const net = buildNetwork({
+    ...PRESETS.equal,
+    nA: 100,
+    nB: 40,
+    cA: 0.2,
+    cB: 0.2,
+    pA: 0.4,
+    pB: 0.4,
+    protectionDirection: 'both',
+    protectionInBudget: 50,
+    protectionInRule: 'highest-degree',
+    protectionInEffectiveness: 0.5,
+    protectionOutBudget: 60,
+    protectionOutRule: 'bridge',
+    protectionOutEffectiveness: 0.6,
+  }, 8080);
+
+  // Verify exact closed-form node risk for every susceptible node
+  for (const node of net.nodes) {
+    if (node.infected || node.recovered) {
+      assert.equal(node.risk, 0);
+      continue;
+    }
+    const pBase = node.group === 'A' ? net.params.pA : net.params.pB;
+    const pIn = node.protectedIn ? pBase * (1 - 0.5) : pBase;
+    const pInOut = pIn * (1 - 0.6);
+    const unprotInf = node.neighbors.filter((nb) => nb.infected && !nb.protectedOut).length;
+    const protInf = node.neighbors.filter((nb) => nb.infected && nb.protectedOut).length;
+    const expected = 1 - ((1 - pIn) ** unprotInf) * ((1 - pInOut) ** protInf);
+    assert.ok(Math.abs(node.risk - expected) < 1e-12, `node ${node.id} risk mismatch: ${node.risk} vs ${expected}`);
+  }
+
+  // Verify toggleInitialInfection clears protectedIn while preserving protectedOut
+  const dualNode = net.nodes.find((n) => !n.initial && n.protectedIn && n.protectedOut);
+  assert.ok(dualNode, 'expected at least one dual-protected susceptible node');
+  assert.equal(toggleInitialInfection(net, dualNode.id), true);
+  assert.equal(dualNode.initial, true);
+  assert.equal(dualNode.protectedIn, false, 'toggling to initial clears protectedIn');
+  assert.equal(dualNode.protectedOut, true, 'toggling to initial preserves protectedOut');
+  assert.equal(dualNode.protected, true, 'protected remains true via protectedOut');
+});
+
+test('Both mode: strict pathwise CRN monotonicity across In/Out budgets and effectiveness (SI, SIR, and SI+edgeChurn)', () => {
+  const configs = [
+    { label: 'static-SI', recoveryRate: 0, edgeChurn: 0 },
+    { label: 'static-SIR', recoveryRate: 0.12, edgeChurn: 0 },
+    { label: 'churn-SI', recoveryRate: 0, edgeChurn: 0.25 },
+  ];
+  for (const { label, recoveryRate, edgeChurn } of configs) {
+    const base = {
+      ...PRESETS.equal,
+      nA: 90,
+      nB: 40,
+      protectionDirection: 'both',
+      protectionInRule: 'random',
+      protectionOutRule: 'highest-degree',
+      protectionInBudget: 30,
+      protectionOutBudget: 30,
+      protectionInEffectiveness: 0.5,
+      protectionOutEffectiveness: 0.5,
+      recoveryRate,
+      edgeChurn,
+    };
+    const sweeps = [
+      ['inBudget', [0, 30, 70].map((v) => ({ ...base, protectionInBudget: v }))],
+      ['outBudget', [0, 30, 70].map((v) => ({ ...base, protectionOutBudget: v }))],
+      ['inEff', [0, 0.5, 1].map((v) => ({ ...base, protectionInEffectiveness: v }))],
+      ['outEff', [0, 0.5, 1].map((v) => ({ ...base, protectionOutEffectiveness: v }))],
+    ];
+    for (const [axis, paramList] of sweeps) {
+      const nets = paramList.map((p) => buildNetwork(p, 9001));
+      for (let step = 0; step < 12; step += 1) {
+        for (const net of nets) stepOutbreak(net);
+        for (let k = 0; k < nets.length - 1; k += 1) {
+          const less = nets[k];
+          const more = nets[k + 1];
+          for (let id = 0; id < less.nodes.length; id += 1) {
+            if (more.nodes[id].everInfected) {
+              assert.equal(less.nodes[id].everInfected, true, `${label} ${axis} step=${step + 1} node=${id}`);
+              assert.ok(
+                more.nodes[id].infectedAt >= less.nodes[id].infectedAt,
+                `${label} ${axis} step=${step + 1} node=${id} infection time must not advance`,
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+});
+

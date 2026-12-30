@@ -27,10 +27,11 @@ inductive ProtectionRule where
   | bridge
   deriving DecidableEq, Repr, Inhabited
 
-/-- Protected-slot blocking direction (`v2`): acquisition (`inDir`) or onward (`outDir`). -/
+/-- Protected-slot blocking direction (`v2`/`v7`): acquisition (`inDir`), onward (`outDir`), or independent both (`bothDir`). -/
 inductive ProtectionDirection where
   | inDir
   | outDir
+  | bothDir
   deriving DecidableEq, Repr, Inhabited
 
 /-- Structural edge record connecting two node IDs. -/
@@ -46,7 +47,7 @@ structure InfectionEvent where
   sourceId : Nat
   deriving DecidableEq, Repr, Inhabited
 
-/-- Per-node state exported in `network-atlas-scenario` JSON (v1 & v2). -/
+/-- Per-node state exported in `network-atlas-scenario` JSON (v1–v7). -/
 structure NodeState where
   id                  : Nat
   group               : Group
@@ -63,6 +64,8 @@ structure NodeState where
   everInfected        : Bool := false
   recoveredAt         : Option Nat := none
   isProtected         : Bool := false
+  isProtectedIn       : Bool := false
+  isProtectedOut      : Bool := false
   deriving Repr, Inhabited
 
 /-- Group-level exact integer counts aggregated directly from `NodeState` list. -/
@@ -714,5 +717,49 @@ theorem protection_in_full_zero_risk (eff p : Float) (inf rec : Bool) (u m : Nat
 theorem typePreservingSwap_conserves_cross (g1 g2 : Group) :
     (edgeIsCross g1 g2, edgeIsCross g1 g2) = (edgeIsCross g1 g2, edgeIsCross g2 g1) := by
   cases g1 <;> cases g2 <;> rfl
+
+/-! ## v7 Independent In + Out Protection Model & Universal Theorems -/
+
+/-- Effective live-frontier edge predicate with independent `In` and `Out` blocking (`v7`). -/
+def edgeIsDiscordantV7 (fullBlockIn fullBlockOut : Bool)
+    (inf1 ever1 protIn1 protOut1 inf2 ever2 protIn2 protOut2 : Bool) : Bool :=
+  let tx1 := inf1 && !(fullBlockOut && protOut1)
+  let acq1 := !ever1 && !(fullBlockIn && protIn1)
+  let tx2 := inf2 && !(fullBlockOut && protOut2)
+  let acq2 := !ever2 && !(fullBlockIn && protIn2)
+  (tx1 && acq2) || (tx2 && acq1)
+
+/-- v7 per-node transmission risk with independent leaky `In` and `Out` effectiveness. -/
+def expectedNodeRiskV7 (fullBlockIn : Bool) (effIn effOut : Float)
+    (infected recovered protIn : Bool) (p : Float) (unprotInf protInf : Nat) : Float :=
+  if infected || recovered || (fullBlockIn && protIn) then
+    0.0
+  else
+    let pIn := if protIn then p * (1.0 - effIn) else p
+    if protInf == 0 then
+      1.0 - Float.pow (1.0 - pIn) (Float.ofNat unprotInf)
+    else
+      let pInOut := pIn * (1.0 - effOut)
+      1.0 - Float.pow (1.0 - pIn) (Float.ofNat unprotInf) * Float.pow (1.0 - pInOut) (Float.ofNat protInf)
+
+/-- Theorem 27 (`v7`): Independent `In`/`Out` discordant-edge classification is symmetric in endpoints. -/
+theorem edgeIsDiscordantV7_symm (fIn fOut i1 e1 pi1 po1 i2 e2 pi2 po2 : Bool) :
+    edgeIsDiscordantV7 fIn fOut i1 e1 pi1 po1 i2 e2 pi2 po2 =
+      edgeIsDiscordantV7 fIn fOut i2 e2 pi2 po2 i1 e1 pi1 po1 := by
+  cases fIn <;> cases fOut <;> cases i1 <;> cases e1 <;> cases pi1 <;> cases po1 <;>
+    cases i2 <;> cases e2 <;> cases pi2 <;> cases po2 <;> rfl
+
+/-- Theorem 28 (`v7`): Full `In` protection yields exact zero acquisition risk regardless of `Out` state. -/
+theorem protection_in_full_zero_risk_v7 (effIn effOut p : Float) (inf rec : Bool) (u m : Nat) :
+    expectedNodeRiskV7 true effIn effOut inf rec true p u m = 0.0 := by
+  unfold expectedNodeRiskV7
+  cases inf <;> cases rec <;> rfl
+
+/-- Theorem 29 (`v7`): Imperfect `In` and `Out` blocking leaves all I–S ties on the live frontier. -/
+theorem edgeIsDiscordantV7_imperfect_ignores_prot (i1 e1 pi1 po1 i2 e2 pi2 po2 : Bool) :
+    edgeIsDiscordantV7 false false i1 e1 pi1 po1 i2 e2 pi2 po2 =
+      ((i1 && !e2) || (i2 && !e1)) := by
+  cases i1 <;> cases e1 <;> cases pi1 <;> cases po1 <;>
+    cases i2 <;> cases e2 <;> cases pi2 <;> cases po2 <;> rfl
 
 end PCNetworkAtlas.Core

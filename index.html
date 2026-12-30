@@ -121,29 +121,76 @@
           <summary>Protection &amp; recovery <i data-lucide="chevron-down"></i></summary>
           <div class="control-section-body">
             <div class="dual-control">
-              <div class="control-label"><label for="sliderProtectionBudget">Protected slots</label><span class="control-hint">0–500 · fixed at t = 0</span></div>
-              <div class="dual-values"><output id="valProtectionBudget" for="sliderProtectionBudget">0</output></div>
-              <input id="sliderProtectionBudget" type="range" min="0" max="500" step="10" value="0" aria-label="Fixed number of protected nodes">
-            </div>
-            <div class="dual-control">
-              <div class="control-label"><label for="selectProtectionRule">Allocation rule</label><span class="control-hint">Targeting at t = 0</span></div>
-              <select id="selectProtectionRule" class="control-select" aria-label="Protected slot allocation rule">
-                <option value="random" selected>Random</option>
-                <option value="highest-degree">Highest degree</option>
-                <option value="bridge">Bridge nodes</option>
-              </select>
-            </div>
-            <div class="dual-control">
               <div class="control-label"><label for="selectProtectionDirection">Blocking direction</label><span class="control-hint">Mechanism</span></div>
               <select id="selectProtectionDirection" class="control-select" aria-label="Protection blocking direction">
                 <option value="in" selected>In · blocks acquisition (PrEP / vaccine)</option>
-                <option value="out">Out · blocks onward transmission (U=U / source)</option>
+                <option value="out">Out · blocks onward (preemptive source control)</option>
+                <option value="both">Both · independent In &amp; Out settings</option>
               </select>
             </div>
-            <div class="dual-control">
-              <div class="control-label"><label for="sliderProtectionEffectiveness">Prevention effectiveness <span class="formula">&epsilon;</span></label><span class="control-hint">0%–100% · leaky</span></div>
-              <div class="dual-values"><output id="valProtectionEffectiveness" for="sliderProtectionEffectiveness">100%</output></div>
-              <input id="sliderProtectionEffectiveness" type="range" min="0" max="1" step="0.01" value="1" aria-label="Prevention effectiveness (per-contact transmission risk reduction)">
+            <div id="protectionSingleControls">
+              <div class="dual-control">
+                <div class="control-label"><label for="sliderProtectionBudget">Protected slots</label><span class="control-hint">0–500 · fixed at t = 0</span></div>
+                <div class="dual-values"><output id="valProtectionBudget" for="sliderProtectionBudget">0</output></div>
+                <input id="sliderProtectionBudget" type="range" min="0" max="500" step="10" value="0" aria-label="Fixed number of protected nodes">
+              </div>
+              <div class="dual-control">
+                <div class="control-label"><label for="selectProtectionRule">Allocation rule</label><span class="control-hint">Targeting at t = 0</span></div>
+                <select id="selectProtectionRule" class="control-select" aria-label="Protected slot allocation rule">
+                  <option value="random" selected>Random</option>
+                  <option value="highest-degree">Highest degree</option>
+                  <option value="bridge">Bridge nodes</option>
+                </select>
+              </div>
+              <div class="dual-control">
+                <div class="control-label"><label for="sliderProtectionEffectiveness">Prevention effectiveness <span class="formula">&epsilon;</span></label><span class="control-hint">0%–100% · leaky</span></div>
+                <div class="dual-values"><output id="valProtectionEffectiveness" for="sliderProtectionEffectiveness">100%</output></div>
+                <input id="sliderProtectionEffectiveness" type="range" min="0" max="1" step="0.01" value="1" aria-label="Prevention effectiveness (per-contact transmission risk reduction)">
+              </div>
+            </div>
+            <div id="protectionBothControls" class="protection-both-grid hidden">
+              <div class="protection-subcard">
+                <div class="protection-subcard-title"><span class="protected-dot"></span>In · Acquisition <span class="control-hint">susceptibles at t = 0</span></div>
+                <div class="dual-control">
+                  <div class="control-label"><label for="sliderProtectionInBudget">In slots</label><span class="control-hint">0–500</span></div>
+                  <div class="dual-values"><output id="valProtectionInBudget" for="sliderProtectionInBudget">0</output></div>
+                  <input id="sliderProtectionInBudget" type="range" min="0" max="500" step="10" value="0" aria-label="Fixed number of In-protected susceptible nodes">
+                </div>
+                <div class="dual-control">
+                  <div class="control-label"><label for="selectProtectionInRule">In allocation rule</label></div>
+                  <select id="selectProtectionInRule" class="control-select" aria-label="In-protection allocation rule">
+                    <option value="random" selected>Random</option>
+                    <option value="highest-degree">Highest degree</option>
+                    <option value="bridge">Bridge nodes</option>
+                  </select>
+                </div>
+                <div class="dual-control">
+                  <div class="control-label"><label for="sliderProtectionInEffectiveness">In effectiveness <span class="formula">&epsilon;<sub>in</sub></span></label><span class="control-hint">0%–100%</span></div>
+                  <div class="dual-values"><output id="valProtectionInEffectiveness" for="sliderProtectionInEffectiveness">100%</output></div>
+                  <input id="sliderProtectionInEffectiveness" type="range" min="0" max="1" step="0.01" value="1" aria-label="In-protection effectiveness (acquisition risk reduction)">
+                </div>
+              </div>
+              <div class="protection-subcard">
+                <div class="protection-subcard-title"><span class="protected-out-dot"></span>Out · Onward <span class="control-hint">preemptive all nodes</span></div>
+                <div class="dual-control">
+                  <div class="control-label"><label for="sliderProtectionOutBudget">Out slots</label><span class="control-hint">0–500</span></div>
+                  <div class="dual-values"><output id="valProtectionOutBudget" for="sliderProtectionOutBudget">0</output></div>
+                  <input id="sliderProtectionOutBudget" type="range" min="0" max="500" step="10" value="0" aria-label="Fixed number of Out-protected nodes (preemptive)">
+                </div>
+                <div class="dual-control">
+                  <div class="control-label"><label for="selectProtectionOutRule">Out allocation rule</label></div>
+                  <select id="selectProtectionOutRule" class="control-select" aria-label="Out-protection allocation rule">
+                    <option value="random" selected>Random</option>
+                    <option value="highest-degree">Highest degree</option>
+                    <option value="bridge">Bridge nodes</option>
+                  </select>
+                </div>
+                <div class="dual-control">
+                  <div class="control-label"><label for="sliderProtectionOutEffectiveness">Out effectiveness <span class="formula">&epsilon;<sub>out</sub></span></label><span class="control-hint">0%–100%</span></div>
+                  <div class="dual-values"><output id="valProtectionOutEffectiveness" for="sliderProtectionOutEffectiveness">100%</output></div>
+                  <input id="sliderProtectionOutEffectiveness" type="range" min="0" max="1" step="0.01" value="1" aria-label="Out-protection effectiveness (onward transmission risk reduction)">
+                </div>
+              </div>
             </div>
             <div class="dual-control">
               <div class="control-label"><label for="sliderRecoveryRate">Recovery rate <span class="formula">r</span></label><span class="control-hint">0% = SI · &gt;0% = SIR</span></div>
@@ -182,6 +229,9 @@
               <span><span class="shape shape-square"></span> B</span>
               <span><span class="glow-dot"></span> Infectious</span>
               <span id="protectedLegend" class="hidden"><span class="protected-dot"></span> Protected</span>
+              <span id="protectedInLegend" class="hidden"><span class="protected-dot"></span> In</span>
+              <span id="protectedOutLegend" class="hidden"><span class="protected-out-dot"></span> Out</span>
+              <span id="protectedBothLegend" class="hidden"><span class="protected-both-dot"></span> In+Out</span>
               <span id="recoveredLegend" class="hidden"><span class="recovered-dot"></span> Recovered</span>
               <span><span class="dashed-line"></span> Cross-group</span>
               <span id="frontierLegend" class="hidden"><span class="frontier-line"></span> Live frontier</span>
@@ -270,7 +320,7 @@
     <div class="modal-header"><div><span class="section-kicker">Read before interpreting</span><h2>Model & assumptions</h2></div><button class="icon-button dialog-close" type="button" aria-label="Close model notes"><i data-lucide="x"></i></button></div>
     <div class="modal-body model-notes">
       <section><h3>What one step means</h3><p>At each synchronous step, every susceptible person draws one independent acquisition chance for each active transmitting contact, using the susceptible recipient’s p<sub>g</sub> (scaled by 1 − ε for leaky protection). New cases become infectious in the next step. When recovery rate r = 0, this is a chronic SI model with no recovery; when r &gt; 0, each active infectious person recovers permanently with probability r per step (SIR). When contact turnover &omega; &gt; 0, exogenous type-preserving double-edge swaps rewire ties after each step while preserving every person’s degree and cross-group tie count. Outbreak draws use a stateless counter-based PRNG (<code>counter-fmix32-age-v1</code> when &omega; = 0; <code>counter-fmix32-step-v1</code> when &omega; &gt; 0), so changing protection, prevention effectiveness, transmission probability, or recovery rate on the same seed yields strictly paired counterfactuals (Common Random Numbers).</p><div class="equation">P(infection) = 1 − (1 − p<sub>g</sub>)<sup>m</sup><span>m = active transmitting contacts</span></div></section>
-      <section><h3>Protected slots</h3><p>A fixed number of protected nodes (clamped to eligible nodes) are assigned once at t = 0 by random draw, highest realized degree, or highest cross-group bridge count, and remain fixed across all steps (even under contact turnover &omega; &gt; 0, which preserves every person’s degree and cross-group tie count). <strong>In</strong> protection reduces acquisition and is assigned only among initially susceptible people; <strong>Out</strong> protection reduces onward transmission and is assigned preemptively across all nodes. Prevention effectiveness &epsilon; (0%–100%) acts as leaky per-contact protection: 100% completely blocks transmission, while lower values reduce each contact’s probability to p<sub>eff</sub> = p<sub>g</sub>(1 &minus; &epsilon;) and allow breakthrough infection under repeated exposure.</p><div class="equation">p<sub>eff</sub> = p<sub>g</sub>(1 &minus; &epsilon;)<span>&epsilon; = prevention effectiveness (100% = complete block; &lt;100% = leaky breakthrough risk)</span></div></section>
+      <section><h3>Protected slots</h3><p>A fixed number of protected nodes (clamped to eligible nodes) are assigned once at t = 0 by random draw, highest realized degree, or highest cross-group bridge count, and remain fixed across all steps (even under contact turnover &omega; &gt; 0, which preserves every person’s degree and cross-group tie count). <strong>In</strong> protection reduces acquisition and is assigned only among initially susceptible people; <strong>Out</strong> protection reduces onward transmission and is assigned preemptively across all nodes (modeling source-control or rapid-suppression enrollment, with slots on initially susceptible nodes remaining latent unless that person becomes infected). Choosing <strong>Both</strong> configures independent <strong>In</strong> and <strong>Out</strong> budgets, rules, and effectiveness values using decoupled allocation draws so changing one side never perturbs the other. Prevention effectiveness &epsilon; (0%–100%) acts as leaky per-contact protection: 100% completely blocks transmission, while lower values combine multiplicatively as p<sub>eff</sub> = p<sub>g</sub>(1 &minus; &epsilon;<sub>in</sub>)(1 &minus; &epsilon;<sub>out</sub>) on doubly protected ties.</p><div class="equation">p<sub>eff</sub> = p<sub>g</sub>(1 &minus; &epsilon;<sub>in</sub>)(1 &minus; &epsilon;<sub>out</sub>)<span>100% = complete block; &lt;100% = leaky breakthrough risk</span></div></section>
       <section><h3>How the network is built</h3><p>Each person independently draws a target degree from Binomial(4k, 0.25), so targets vary within a group, range from 0 to 4k, and have expectation k. Half-links are paired within and between groups without checking every possible pair. Duplicate links and self-links are rejected, so realized degree and mixing can differ from the sampled targets, especially in small, dense populations. Cross-group links are reciprocal.</p><div class="equation">K<sub>g</sub> ~ Binomial(4k<sub>g</sub>, 0.25) · E[K<sub>g</sub>] = k<sub>g</sub><span>n<sub>A</sub>k<sub>A</sub>(1 − s<sub>A</sub>) ≈ n<sub>B</sub>k<sub>B</sub>(1 − s<sub>B</sub>) balances requested cross-group volume in expectation.</span></div></section>
       <section><h3>Theory versus observation</h3><p>The mean-field value treats each contact as an independent draw from the initial group prevalence. The live network instead uses actual neighbors and current infections. One-step mean-field risk and cumulative observed infection are different quantities and should not be expected to match exactly.</p><div class="equation">e<sub>g</sub> = s<sub>g</sub>c<sub>g</sub> + (1 − s<sub>g</sub>)c<sub>−g</sub><span>P ≈ 1 − (1 − p<sub>g</sub>e<sub>g</sub>)<sup>k<sub>g</sub></sup></span></div></section>
       <section><h3>Limits for learning and inference</h3><ul><li>Group labels represent categories in a model, not biological attributes.</li><li>A raw group gap describes an outcome; it does not identify its cause.</li><li>Outcomes on a contact network are dependent. Ordinary individual-level confidence intervals can be misleading.</li><li>This prototype omits non-degree-preserving or endogenous partner dynamics, a latent/exposed stage, time-varying adherence or dynamic uptake, testing and contact-tracing delays, and empirical demographic calibration.</li></ul></section>

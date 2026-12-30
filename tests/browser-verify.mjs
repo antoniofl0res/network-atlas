@@ -145,7 +145,7 @@ try {
   assert.equal(experimentDownload.suggestedFilename(), `network-atlas-experiment-seed-${experimentState.seed}-3r-5s.json`);
   const experiment = JSON.parse(await readFile(await experimentDownload.path(), 'utf8'));
   assert.equal(experiment.format, 'network-atlas-repeated-experiment');
-  assert.equal(experiment.version, 6);
+  assert.equal(experiment.version, 7);
   assert.equal(experiment.scenario.prng, 'counter-fmix32-age-v1');
   assert.ok(!Number.isNaN(Date.parse(experiment.exportedAt)));
   assert.deepEqual(experiment.scenario.parameters, experimentState.params);
@@ -281,6 +281,29 @@ try {
   assert.equal(await page.locator('#sliderProtectionEffectiveness').getAttribute('aria-valuetext'), '0%');
   assert.ok((await page.locator('#protectionNote').textContent()).includes('0% eff.'));
   results.protectionEffectivenessControl = true;
+
+  // Verify Both mode (independent In & Out settings + active/latent/dual telemetry)
+  await page.locator('#selectProtectionDirection').selectOption('both');
+  await page.waitForFunction(() => window.__SIM_STATE__().params.protectionDirection === 'both', undefined, { timeout: 10000 });
+  assert.equal(await page.locator('#protectionSingleControls').evaluate((el) => el.classList.contains('hidden')), true);
+  assert.equal(await page.locator('#protectionBothControls').evaluate((el) => el.classList.contains('hidden')), false);
+  await page.locator('#sliderProtectionInBudget').evaluate((input) => { input.value = '60'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.locator('#selectProtectionInRule').selectOption('highest-degree');
+  await page.locator('#sliderProtectionInEffectiveness').evaluate((input) => { input.value = '0.8'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.locator('#sliderProtectionOutBudget').evaluate((input) => { input.value = '50'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.locator('#selectProtectionOutRule').selectOption('bridge');
+  await page.locator('#sliderProtectionOutEffectiveness').evaluate((input) => { input.value = '0.6'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.waitForFunction(() => {
+    const p = window.__SIM_STATE__().params;
+    return p.protectionInBudget === 60 && p.protectionInRule === 'highest-degree' && p.protectionInEffectiveness === 0.8
+      && p.protectionOutBudget === 50 && p.protectionOutRule === 'bridge' && p.protectionOutEffectiveness === 0.6;
+  }, undefined, { timeout: 10000 });
+  const bothNote = await page.locator('#protectionNote').textContent();
+  assert.ok(bothNote.includes('In 60 (highest-degree, 80%)'), `unexpected both note: ${bothNote}`);
+  assert.ok(bothNote.includes('Out 50 (bridge, 60%'), `unexpected both note: ${bothNote}`);
+  assert.ok(bothNote.includes('latent)') && bothNote.includes('dual'), `expected latent & dual telemetry: ${bothNote}`);
+  results.protectionBothControl = true;
+
   await page.locator('details.control-section summary', { hasText: 'Protection & recovery' }).click();
   await page.locator('#sliderEdgeChurn').evaluate((input) => { input.value = '0.25'; input.dispatchEvent(new Event('input', { bubbles: true })); });
   await page.waitForFunction(() => window.__SIM_STATE__().params.edgeChurn === 0.25, undefined, { timeout: 10000 });
@@ -309,9 +332,11 @@ try {
   assert.equal(scenarioDownload.suggestedFilename(), `network-atlas-scenario-seed-${current.seed}-step-2.json`);
   const scenario = JSON.parse(await readFile(await scenarioDownload.path(), 'utf8'));
   assert.equal(scenario.format, 'network-atlas-scenario');
-  assert.equal(scenario.version, 6);
+  assert.equal(scenario.version, 7);
   assert.equal(scenario.scenario.prng, 'counter-fmix32-age-v1');
   assert.ok(Array.isArray(scenario.initialConditions.initialEdges));
+  assert.ok(Array.isArray(scenario.initialConditions.protectedInIds));
+  assert.ok(Array.isArray(scenario.initialConditions.protectedOutIds));
   assert.ok(!Number.isNaN(Date.parse(scenario.exportedAt)));
   assert.equal(scenario.scenario.seed, current.seed);
   assert.equal(scenario.scenario.maximumSteps, 500);

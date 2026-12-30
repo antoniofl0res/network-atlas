@@ -1,18 +1,26 @@
 export const GROUP = { A: 0, B: 1 };
 export const MAX_STEPS = 500;
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 export const OUTBREAK_PRNG_ID = 'counter-fmix32-age-v1';
 export const OUTBREAK_PRNG_DYNAMIC_ID = 'counter-fmix32-step-v1';
 export const DOMAIN_TX = 0x54583130;  // 'TX10'
 export const DOMAIN_REC = 0x52454330; // 'REC0'
 export const DOMAIN_REW = 0x52455730; // 'REW0'
+export const DOMAIN_PROT_IN = 0x5052494e;  // 'PRIN'
+export const DOMAIN_PROT_OUT = 0x50524f54; // 'PROT'
 export const PROTECTION_RULES = ['random', 'highest-degree', 'bridge'];
-export const PROTECTION_DIRECTIONS = ['in', 'out'];
+export const PROTECTION_DIRECTIONS = ['in', 'out', 'both'];
 export const DEFAULT_INTERVENTION = {
   protectionBudget: 0,
   protectionRule: 'random',
   protectionDirection: 'in',
   protectionEffectiveness: 1,
+  protectionInBudget: 0,
+  protectionInRule: 'random',
+  protectionInEffectiveness: 1,
+  protectionOutBudget: 0,
+  protectionOutRule: 'random',
+  protectionOutEffectiveness: 1,
   recoveryRate: 0,
   edgeChurn: 0,
 };
@@ -181,21 +189,43 @@ export function binomialDegree(k, random) {
   return degree;
 }
 
-export function isEdgeDiscordant(edge, direction = 'in', effectiveness = 1) {
-  const fullBlock = effectiveness >= 1;
-  const canTransmit = (node) => node.infected && !(fullBlock && direction === 'out' && node.protected);
-  const canAcquire = (node) => !node.everInfected && !(fullBlock && direction === 'in' && node.protected);
+export function getEffectiveProtectionConfig(params) {
+  const dir = PROTECTION_DIRECTIONS.includes(params.protectionDirection) ? params.protectionDirection : 'in';
+  if (dir === 'both') {
+    return {
+      direction: 'both',
+      inBudget: Math.max(0, Math.round(Number(params.protectionInBudget) || 0)),
+      inRule: PROTECTION_RULES.includes(params.protectionInRule) ? params.protectionInRule : 'random',
+      inEff: clamp(params.protectionInEffectiveness ?? 1, 0, 1),
+      outBudget: Math.max(0, Math.round(Number(params.protectionOutBudget) || 0)),
+      outRule: PROTECTION_RULES.includes(params.protectionOutRule) ? params.protectionOutRule : 'random',
+      outEff: clamp(params.protectionOutEffectiveness ?? 1, 0, 1),
+    };
+  }
+  const budget = Math.max(0, Math.round(Number(params.protectionBudget) || 0));
+  const rule = PROTECTION_RULES.includes(params.protectionRule) ? params.protectionRule : 'random';
+  const eff = clamp(params.protectionEffectiveness ?? 1, 0, 1);
+  if (dir === 'out') {
+    return { direction: 'out', inBudget: 0, inRule: 'random', inEff: 0, outBudget: budget, outRule: rule, outEff: eff };
+  }
+  return { direction: 'in', inBudget: budget, inRule: rule, inEff: eff, outBudget: 0, outRule: 'random', outEff: 0 };
+}
+
+export function isEdgeDiscordant(edge, direction = 'in', effectiveness = 1, outEffectiveness = effectiveness) {
+  const fullBlockIn = effectiveness >= 1;
+  const fullBlockOut = outEffectiveness >= 1;
+  const hasIn = (node) => Boolean(direction === 'in' ? (node.protectedIn ?? node.protected) : (direction === 'both' && node.protectedIn));
+  const hasOut = (node) => Boolean(direction === 'out' ? (node.protectedOut ?? node.protected) : (direction === 'both' && node.protectedOut));
+  const canTransmit = (node) => node.infected && !(fullBlockOut && hasOut(node));
+  const canAcquire = (node) => !node.everInfected && !(fullBlockIn && hasIn(node));
   return (canTransmit(edge.a) && canAcquire(edge.b)) || (canTransmit(edge.b) && canAcquire(edge.a));
 }
 
-function allocateProtection(nodes, params, random) {
-  const budget = Math.max(0, Math.round(Number(params.protectionBudget) || 0));
-  if (budget <= 0) return 0;
-  const direction = params.protectionDirection === 'out' ? 'out' : 'in';
-  const rule = PROTECTION_RULES.includes(params.protectionRule) ? params.protectionRule : 'random';
-  const eligible = direction === 'in' ? nodes.filter((node) => !node.initial) : [...nodes];
+function selectProtectedSlots(nodes, budget, rule, eligiblePredicate, random) {
+  if (budget <= 0) return [];
+  const eligible = eligiblePredicate ? nodes.filter(eligiblePredicate) : [...nodes];
   const effective = Math.min(budget, eligible.length);
-  if (effective <= 0) return 0;
+  if (effective <= 0) return [];
   if (rule === 'random') {
     shuffle(eligible, random);
   } else if (rule === 'highest-degree') {
@@ -212,36 +242,74 @@ function allocateProtection(nodes, params, random) {
       (b.neighbors.length - a.neighbors.length) ||
       (a.id - b.id));
   }
-  for (let i = 0; i < effective; i += 1) eligible[i].protected = true;
-  return effective;
+  return eligible.slice(0, effective);
+}
+
+function allocateProtection(nodes, params, random, seed) {
+  const cfg = getEffectiveProtectionConfig(params);
+  if (cfg.direction === 'both') {
+    const inRandom = mulberry32((seed ^ DOMAIN_PROT_IN) >>> 0);
+    const outRandom = mulberry32((seed ^ DOMAIN_PROT_OUT) >>> 0);
+    const inSelected = selectProtectedSlots(nodes, cfg.inBudget, cfg.inRule, (node) => !node.initial, inRandom);
+    const outSelected = selectProtectedSlots(nodes, cfg.outBudget, cfg.outRule, null, outRandom);
+    for (const node of inSelected) node.protectedIn = true;
+    for (const node of outSelected) node.protectedOut = true;
+    for (const node of nodes) node.protected = node.protectedIn || node.protectedOut;
+    return nodes.filter((node) => node.protected).length;
+  }
+  if (cfg.direction === 'out') {
+    const selected = selectProtectedSlots(nodes, cfg.outBudget, cfg.outRule, null, random);
+    for (const node of selected) {
+      node.protectedOut = true;
+      node.protected = true;
+    }
+    return selected.length;
+  }
+  const selected = selectProtectedSlots(nodes, cfg.inBudget, cfg.inRule, (node) => !node.initial, random);
+  for (const node of selected) {
+    node.protectedIn = true;
+    node.protected = true;
+  }
+  return selected.length;
+}
+
+function normalizeUnit(rawValue, fallback) {
+  if (rawValue === undefined || rawValue === null) return fallback;
+  const parsed = Number(rawValue);
+  return Number.isFinite(parsed) ? clamp(parsed, 0, 1) : fallback;
 }
 
 export function buildNetwork(rawParams, seed = 1) {
-  const rawEff = rawParams.protectionEffectiveness === undefined || rawParams.protectionEffectiveness === null
-    ? 1
-    : Number(rawParams.protectionEffectiveness);
-  const protectionEffectiveness = Number.isFinite(rawEff) ? clamp(rawEff, 0, 1) : 1;
-  const rawChurn = rawParams.edgeChurn === undefined || rawParams.edgeChurn === null
-    ? 0
-    : Number(rawParams.edgeChurn);
-  const edgeChurn = Number.isFinite(rawChurn) ? clamp(rawChurn, 0, 1) : 0;
+  const protectionEffectiveness = normalizeUnit(rawParams.protectionEffectiveness, 1);
+  const protectionInEffectiveness = normalizeUnit(rawParams.protectionInEffectiveness, 1);
+  const protectionOutEffectiveness = normalizeUnit(rawParams.protectionOutEffectiveness, 1);
+  const edgeChurn = normalizeUnit(rawParams.edgeChurn, 0);
+  const protectionDirection = PROTECTION_DIRECTIONS.includes(rawParams.protectionDirection)
+    ? rawParams.protectionDirection
+    : 'in';
   const params = {
     ...DEFAULT_INTERVENTION,
     ...rawParams,
     protectionBudget: Math.max(0, Math.round(Number(rawParams.protectionBudget) || 0)),
     protectionRule: PROTECTION_RULES.includes(rawParams.protectionRule) ? rawParams.protectionRule : 'random',
-    protectionDirection: rawParams.protectionDirection === 'out' ? 'out' : 'in',
+    protectionDirection,
     protectionEffectiveness,
+    protectionInBudget: Math.max(0, Math.round(Number(rawParams.protectionInBudget) || 0)),
+    protectionInRule: PROTECTION_RULES.includes(rawParams.protectionInRule) ? rawParams.protectionInRule : 'random',
+    protectionInEffectiveness,
+    protectionOutBudget: Math.max(0, Math.round(Number(rawParams.protectionOutBudget) || 0)),
+    protectionOutRule: PROTECTION_RULES.includes(rawParams.protectionOutRule) ? rawParams.protectionOutRule : 'random',
+    protectionOutEffectiveness,
     recoveryRate: clamp(Number(rawParams.recoveryRate) || 0, 0, 0.5),
     edgeChurn,
   };
   const random = mulberry32(seed);
   const nodes = [];
   for (let i = 0; i < params.nA; i += 1) {
-    nodes.push({ id: i, group: 'A', degreeTarget: 0, neighbors: [], infected: false, recovered: false, everInfected: false, initial: false, infectedAt: null, recoveredAt: null, protected: false, exposure: 0, infectiousNeighbors: 0, risk: 0 });
+    nodes.push({ id: i, group: 'A', degreeTarget: 0, neighbors: [], infected: false, recovered: false, everInfected: false, initial: false, infectedAt: null, recoveredAt: null, protected: false, protectedIn: false, protectedOut: false, exposure: 0, infectiousNeighbors: 0, risk: 0 });
   }
   for (let i = 0; i < params.nB; i += 1) {
-    nodes.push({ id: params.nA + i, group: 'B', degreeTarget: 0, neighbors: [], infected: false, recovered: false, everInfected: false, initial: false, infectedAt: null, recoveredAt: null, protected: false, exposure: 0, infectiousNeighbors: 0, risk: 0 });
+    nodes.push({ id: params.nA + i, group: 'B', degreeTarget: 0, neighbors: [], infected: false, recovered: false, everInfected: false, initial: false, infectedAt: null, recoveredAt: null, protected: false, protectedIn: false, protectedOut: false, exposure: 0, infectiousNeighbors: 0, risk: 0 });
   }
 
   // Draw each target independently: K ~ Binomial(4k, 0.25), hence E[K] = k.
@@ -338,7 +406,7 @@ export function buildNetwork(rawParams, seed = 1) {
     }
   }
 
-  allocateProtection(nodes, params, random);
+  allocateProtection(nodes, params, random, seed);
 
   const streamKey = (seed ^ 0x9e3779b9) >>> 0;
   const initialEdges = edges.map((edge) => [edge.a.id, edge.b.id]);
@@ -458,16 +526,16 @@ export function rewireEdges(network, stepIndex = network.step) {
 
 export function updateRisks(network) {
   const p = { A: network.params.pA, B: network.params.pB };
-  const dir = network.params.protectionDirection || 'in';
-  const eff = clamp(network.params.protectionEffectiveness ?? 1, 0, 1);
-  const fullBlock = eff >= 1;
+  const cfg = getEffectiveProtectionConfig(network.params);
+  const fullBlockIn = cfg.inEff >= 1;
+  const fullBlockOut = cfg.outEff >= 1;
   for (const node of network.nodes) {
     let unprotInf = 0;
     let protInf = 0;
     for (const neighbor of node.neighbors) {
       if (!neighbor.infected) continue;
-      if (dir === 'out' && neighbor.protected) {
-        if (!fullBlock) protInf += 1;
+      if (neighbor.protectedOut) {
+        if (!fullBlockOut) protInf += 1;
       } else {
         unprotInf += 1;
       }
@@ -475,25 +543,27 @@ export function updateRisks(network) {
     const infectious = unprotInf + protInf;
     node.infectiousNeighbors = infectious;
     node.exposure = node.neighbors.length ? infectious / node.neighbors.length : 0;
-    const blockedIn = fullBlock && dir === 'in' && node.protected;
+    const blockedIn = fullBlockIn && node.protectedIn;
     if (node.infected || node.recovered || blockedIn) {
       node.risk = 0;
-    } else if (dir === 'in' && node.protected) {
-      const pEff = p[node.group] * (1 - eff);
-      node.risk = 1 - (1 - pEff) ** infectious;
     } else {
       const pG = p[node.group];
-      const pProt = pG * (1 - eff);
-      node.risk = 1 - ((1 - pG) ** unprotInf) * ((1 - pProt) ** protInf);
+      const pIn = node.protectedIn ? pG * (1 - cfg.inEff) : pG;
+      if (protInf === 0) {
+        node.risk = 1 - (1 - pIn) ** unprotInf;
+      } else {
+        const pInOut = pIn * (1 - cfg.outEff);
+        node.risk = 1 - ((1 - pIn) ** unprotInf) * ((1 - pInOut) ** protInf);
+      }
     }
   }
 }
 
 export function stepOutbreak(network) {
   const p = { A: network.params.pA, B: network.params.pB };
-  const dir = network.params.protectionDirection || 'in';
-  const eff = clamp(network.params.protectionEffectiveness ?? 1, 0, 1);
-  const fullBlock = eff >= 1;
+  const cfg = getEffectiveProtectionConfig(network.params);
+  const fullBlockIn = cfg.inEff >= 1;
+  const fullBlockOut = cfg.outEff >= 1;
   const recoveryRate = network.params.recoveryRate || 0;
   const dynamicEdges = (network.params.edgeChurn || 0) > 0;
   const streamKey = network.randomState >>> 0;
@@ -501,16 +571,16 @@ export function stepOutbreak(network) {
   const transmissions = [];
 
   for (const node of network.nodes) {
-    if (node.infected || node.recovered || (fullBlock && dir === 'in' && node.protected)) continue;
+    if (node.infected || node.recovered || (fullBlockIn && node.protectedIn)) continue;
     const pBase = p[node.group];
     if (pBase <= 0) continue;
-    const pTargetIn = (dir === 'in' && node.protected) ? pBase * (1 - eff) : pBase;
+    const pTargetIn = node.protectedIn ? pBase * (1 - cfg.inEff) : pBase;
     if (pTargetIn <= 0) continue;
     let bestDraw = Infinity;
     let bestSource = null;
     for (const neighbor of node.neighbors) {
-      if (!neighbor.infected || (fullBlock && dir === 'out' && neighbor.protected)) continue;
-      const pEdge = (dir === 'out' && neighbor.protected) ? pBase * (1 - eff) : pTargetIn;
+      if (!neighbor.infected || (fullBlockOut && neighbor.protectedOut)) continue;
+      const pEdge = neighbor.protectedOut ? pTargetIn * (1 - cfg.outEff) : pTargetIn;
       if (pEdge <= 0) continue;
       const txKey = dynamicEdges ? currentStep : (currentStep - neighbor.infectedAt);
       const u = uniformDraw(streamKey, DOMAIN_TX, txKey, neighbor.id, node.id);
@@ -586,8 +656,9 @@ export function toggleInitialInfection(network, nodeId) {
   node.initial = node.infected;
   node.infectedAt = node.infected ? 0 : null;
   node.recoveredAt = null;
-  if (node.initial && (network.params.protectionDirection || 'in') === 'in') {
-    node.protected = false;
+  if (node.initial && node.protectedIn) {
+    node.protectedIn = false;
+    node.protected = node.protectedIn || node.protectedOut;
   }
   updateRisks(network);
   network.history[0] = snapshot(network);
@@ -597,8 +668,7 @@ export function toggleInitialInfection(network, nodeId) {
 export function getMetrics(network) {
   const groups = ['A', 'B'];
   const result = {};
-  const dir = network.params.protectionDirection || 'in';
-  const eff = clamp(network.params.protectionEffectiveness ?? 1, 0, 1);
+  const cfg = getEffectiveProtectionConfig(network.params);
   for (const group of groups) {
     const nodes = network.nodes.filter((node) => node.group === group);
     const susceptible = nodes.filter((node) => !node.infected && !node.recovered);
@@ -608,6 +678,11 @@ export function getMetrics(network) {
     const everInfected = nodes.filter((node) => node.everInfected).length;
     const cumulative = eligible.filter((node) => node.everInfected).length;
     const protectedCount = nodes.filter((node) => node.protected).length;
+    const protectedInCount = nodes.filter((node) => node.protectedIn).length;
+    const protectedOutCount = nodes.filter((node) => node.protectedOut).length;
+    const protectedBothCount = nodes.filter((node) => node.protectedIn && node.protectedOut).length;
+    const protectedOutInitialCount = nodes.filter((node) => node.protectedOut && node.initial).length;
+    const protectedOutLatentCount = nodes.filter((node) => node.protectedOut && !node.initial).length;
     const sameStubs = nodes.reduce((sum, node) => sum + node.neighbors.filter((neighbor) => neighbor.group === group).length, 0);
     const crossStubs = nodes.reduce((sum, node) => sum + node.neighbors.filter((neighbor) => neighbor.group !== group).length, 0);
     let infectedStubs = 0;
@@ -630,6 +705,11 @@ export function getMetrics(network) {
       cumulative,
       cumulativeRate: eligible.length ? cumulative / eligible.length : 0,
       protectedCount,
+      protectedInCount,
+      protectedOutCount,
+      protectedBothCount,
+      protectedOutInitialCount,
+      protectedOutLatentCount,
       nextRisk: susceptible.length ? susceptible.reduce((sum, node) => sum + node.risk, 0) / susceptible.length : 0,
       exposure: susceptible.length ? susceptible.reduce((sum, node) => sum + node.exposure, 0) / susceptible.length : 0,
       avgDegree: nodes.length ? nodes.reduce((sum, node) => sum + node.neighbors.length, 0) / nodes.length : 0,
@@ -642,7 +722,12 @@ export function getMetrics(network) {
     };
   }
   const crossEdges = network.edges.filter((edge) => edge.cross).length;
-  const discordantEdges = network.edges.filter((edge) => isEdgeDiscordant(edge, dir, eff)).length;
+  const discordantEdges = network.edges.filter((edge) => isEdgeDiscordant(
+    edge,
+    cfg.direction,
+    cfg.direction === 'out' ? cfg.outEff : cfg.inEff,
+    cfg.outEff,
+  )).length;
   const totalInfectedStubs = result.A.infectedStubs + result.B.infectedStubs;
   const totalSaturatedStubs = result.A.saturatedStubs + result.B.saturatedStubs;
   return {
@@ -656,6 +741,11 @@ export function getMetrics(network) {
     eligibleA: network.nodes.filter((node) => node.group === 'A' && !node.initial).length,
     eligibleB: network.nodes.filter((node) => node.group === 'B' && !node.initial).length,
     protectedTotal: result.A.protectedCount + result.B.protectedCount,
+    protectedInTotal: result.A.protectedInCount + result.B.protectedInCount,
+    protectedOutTotal: result.A.protectedOutCount + result.B.protectedOutCount,
+    protectedBothTotal: result.A.protectedBothCount + result.B.protectedBothCount,
+    protectedOutInitialTotal: result.A.protectedOutInitialCount + result.B.protectedOutInitialCount,
+    protectedOutLatentTotal: result.A.protectedOutLatentCount + result.B.protectedOutLatentCount,
   };
 }
 
