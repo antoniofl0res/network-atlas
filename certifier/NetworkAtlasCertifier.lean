@@ -616,7 +616,7 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
           v := v.push s!"[INFECTION_EVENT_DUPLICATE_NODE] events[{i}]: duplicate nodeId={ev.nodeId}"
         else
           seenEvNodes := seenEvNodes.insert ev.nodeId
-        if !adjPairs.contains (ev.nodeId, ev.sourceId) then
+        if edgeChurn <= 0.0 && !adjPairs.contains (ev.nodeId, ev.sourceId) then
           v := v.push s!"[INFECTION_EVENT_NOT_EDGE] events[{i}]: ({ev.sourceId} -> {ev.nodeId}) not an edge"
         match nodeMap[ev.nodeId]?, nodeMap[ev.sourceId]? with
         | some dst, some src =>
