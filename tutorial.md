@@ -149,15 +149,32 @@ flowchart LR
 - **Static outbreak draws (`edgeChurn = 0`, `counter-fmix32-age-v1`):** Transmissions and recoveries use a stateless infection-age counter-based PRNG (iterative Murmur3 `fmix32`) keyed on `(streamKey, DOMAIN_TX, age, sourceId, targetId)` for transmissions and `(streamKey, DOMAIN_REC, age, nodeId, 0)` for recoveries, where `streamKey = (seed ^ 0x9e3779b9) >>> 0` is stored in `initialConditions.randomState` (and `replicates[i].initialRandomState`). Changing `protectionBudget`, `protectionIn*`/`protectionOut*`, `protectionEffectiveness`, `pA`/`pB`, or `recoveryRate` on a fixed seed preserves strict Common Random Numbers (CRN) and pathwise monotonicity in both SI and SIR modes.
 - **Dynamic outbreak draws (`edgeChurn > 0`, `counter-fmix32-step-v1`):** When contact turnover is active, transmission draws switch to step-keyed coordinates `(streamKey, DOMAIN_TX, step, sourceId, targetId)` while recoveries remain age-keyed on `(streamKey, DOMAIN_REC, age, nodeId, 0)`. After transmissions and recoveries are applied at each step, `rewireEdges` runs `floor(m * edgeChurn / 2)` exogenous double-edge swap attempts within each of the three tie pools (`A–A`, `B–B`, `A–B`) using `DOMAIN_REW = 0x52455730`, rejecting self-links and duplicate edges. Because draws and edge swaps never depend on infection history, this strictly conserves per-node degrees, cross-group degrees, and edge partition while preserving strict CRN pathwise monotonicity across paired counterfactuals.
 
+### Headless experiment CLI (`scripts/run-experiment.mjs`)
+
+For multi-arm counterfactual comparisons, parameter sweeps, or large replicate batches beyond the browser's 100-replicate cap, Network Atlas includes a zero-dependency Node.js CLI (`Node >= 18`, documented in [AGENTS.md](AGENTS.md)) with an example config in `examples/experiment.json`:
+
+```bash
+# Run the example 3-arm comparison and print compact summary JSON
+npm run experiment -- --config examples/experiment.json --summary-only
+
+# Save full output to disk and export per-arm v7 files for Lean 4 replay certification
+node scripts/run-experiment.mjs --config examples/experiment.json --out results.json --export-certifiable ./cert-exports
+```
+
+- **Fail-fast config & mixing checks:** Accepts a JSON file or `-` (stdin), merges `preset -> baseParams -> arm.params`, validates all 10 core and 12 v7 intervention parameters, and supports `balanceMixing: "A" | "B"` to enforce cross-group reciprocity.
+- **CRN-paired counterfactual summaries:** When `baselineArm` is set, verifies identical population/topology parameters and `edgeChurn > 0` PRNG regime across arms, then reports pooled infections averted, incremental slots delivered per infection averted (`nnt`), disparity-gap deltas, and `personMatched` true risk reduction stratified by `In`, `Out`, and `In+Out` (avoiding the confounding inherent in naive within-arm protected vs. unprotected comparisons).
+- **Lean-certifiable exports:** Passing `--export-certifiable <dir>` (with `seedStride: 9973` and `baseSeed >= 0`) writes one v7 `network-atlas-repeated-experiment` JSON file per arm ready for `certify-experiment-replay`.
+
 ### Local development and automated tests
 
-Requires Node.js and npm. Clone the repository to inspect or edit presets in `src/model.js`, run the 44 Node unit tests, build the production Vite bundle, or run the Playwright browser suite (`tests/browser-verify.mjs`):
+Requires Node.js (`>= 18`) and npm. Clone the repository to inspect or edit presets in `src/model.js`, run the 54 Node unit tests (`44` in `tests/model.test.js` and `10` in `tests/run-experiment.test.js`), run headless batch experiments, build the production Vite bundle, or run the Playwright browser suite (`tests/browser-verify.mjs`):
 
 ```bash
 git clone https://github.com/antoniofl0res/network-atlas.git
 cd network-atlas
 npm ci
-npm test      # 44 Node unit tests (tests/model.test.js)
+npm test      # 54 Node unit tests (tests/model.test.js, tests/run-experiment.test.js)
+npm run experiment -- --config examples/experiment.json --summary-only
 npm run dev   # Local Vite dev server
 npm run build # Production bundle in dist/
 ```
