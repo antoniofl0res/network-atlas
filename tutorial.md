@@ -10,6 +10,10 @@ This guide has two parts:
 - **Part 1: Public health and teaching guide** covers everything you need to run scenarios in the browser, test prevention strategies, make fair "what-if" comparisons, and save figures or spreadsheets.
 - **Part 2: Advanced, data analysis, and GitHub** is an optional technical reference for data analysts and developers covering v5 JSON export schemas, random-number reproducibility, local setup, and formal Lean 4 verification.
 
+## Video tutorial
+
+https://github.com/user-attachments/assets/43b895d0-1a68-4939-ada5-dbc989a60f49
+
 ## Quick start (four steps)
 
 1. **Open the simulator:** Visit https://antoniofl0res.github.io/network-atlas/ in any modern browser. A measles outbreak scenario loads automatically on seed `271828`.
