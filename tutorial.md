@@ -64,6 +64,7 @@ When protection or recovery is active, the sidebar's **Mean-field check** switch
 | **People (A, B)** | `10–1,000` each (step 10) | Group sizes, supporting minority groups as small as 1% of the larger group. |
 | **Same-group ties** | `0%–100%` (step 1%) | Share of a group's contacts kept within its own group. Higher values mean stronger segregation; lower values mean more bridging. |
 | **Mean contacts per person** | `1–16` (step 1) | Average number of contacts per person in each group, with natural variation around that average. |
+| **Contact turnover (`ω`)** | `0%–100%` (step 1%) | Share of contacts swapped between partners each step within the same tie type (`A–A`, `B–B`, `A–B`), keeping every person's contact count and cross-group mixing fixed while reducing local saturation. |
 | **Initially infected** | `0%` or `0.1%–100%` | Starting prevalence at Step 0 on a logarithmic slider so small values (such as `0.2%` or `1%`) are easy to set. |
 | **Per-contact acquisition risk** | `0.01%–100%` | Chance that a susceptible person acquires infection from one infectious contact in a single step. |
 | **Protected slots** | `0–500` people (step 10) | Fixed intervention supply (vaccines, PrEP, or treatment slots) assigned at Step 0. |
@@ -104,16 +105,16 @@ Because outbreaks involve chance, a single lucky or unlucky run can be misleadin
 
 You do not need anything in this section to use Network Atlas in the browser. Read on if you analyze exported JSON files in R or Python, modify the codebase locally, or run the formal Lean 4 verification suite.
 
-### v5 export schemas and transmission-tree reconstruction
+### v6 export schemas and transmission-tree reconstruction
 
-Beyond PNG snapshots and step-level CSV trajectories, Network Atlas exports complete `version: 5` JSON records for single runs and repeated experiments. Every transmission event is logged in `infectionEvents` (`[{step, nodeId, sourceId}]`). When multiple infectious neighbors hit a susceptible node in the same step, the simulator attributes transmission to the hitting neighbor with the lowest uniform draw `u` (breaking exact 2^-32 ties by lowest `source.id`), ensuring unbiased, neighbor-order-independent transmission-tree reconstruction.
+Beyond PNG snapshots and step-level CSV trajectories, Network Atlas exports complete `version: 6` JSON records for single runs and repeated experiments. Every transmission event is logged in `infectionEvents` (`[{step, nodeId, sourceId}]`). When multiple infectious neighbors hit a susceptible node in the same step, the simulator attributes transmission to the hitting neighbor with the lowest uniform draw `u` (breaking exact 2^-32 ties by lowest `source.id`), ensuring unbiased, neighbor-order-independent transmission-tree reconstruction. Dynamic-network exports identify the step-keyed PRNG and include the initial graph in scenario exports.
 
 | Export | UI button | Filename pattern | Contents and downstream use |
 | :--- | :--- | :--- | :--- |
 | **3D PNG snapshot** | `Snapshot` | `network-atlas-snapshot-seed-<seed>-step-<step>.png` | Current WebGL canvas rendered to PNG. |
 | **Trajectory CSV** | `CSV` | `network-atlas-seed-<seed>.csv` | Commented `# key,value` parameter header followed by `step,new_infection_A,new_infection_B,total_infected_A,total_infected_B`. |
-| **Complete scenario JSON** | `Scenario` | `network-atlas-scenario-seed-<seed>-step-<step>.json` | `version: 5` payload (`network-atlas-scenario`) with full graph edges, per-node protection/SIR state/risk/exposure, `infectionEvents`, `scenario.prng`, immutable `initialConditions.randomState` stream key, mean-field reference, and history. |
-| **Repeated-experiment JSON** | `Download all results (JSON)` | `network-atlas-experiment-seed-<seed>-<runs>r-<steps>s.json` | `version: 5` batch (`network-atlas-repeated-experiment`, seed increment `9973`, computed in `src/experiment-worker.js`) with optional `scenario.description`, per-replicate `initialRandomState`, `protectedIds`, `finalInfectedIds`, `finalRecoveredIds`, `infectionEvents`, histories, and summary statistics. |
+| **Complete scenario JSON** | `Scenario` | `network-atlas-scenario-seed-<seed>-step-<step>.json` | `version: 6` payload (`network-atlas-scenario`) with full graph edges, `initialConditions.initialEdges`, per-node protection/SIR state/risk/exposure, `infectionEvents`, `scenario.prng`, immutable `initialConditions.randomState` stream key, mean-field reference, and history. |
+| **Repeated-experiment JSON** | `Download all results (JSON)` | `network-atlas-experiment-seed-<seed>-<runs>r-<steps>s.json` | `version: 6` batch (`network-atlas-repeated-experiment`, seed increment `9973`, computed in `src/experiment-worker.js`) with optional `scenario.description`, per-replicate `initialRandomState`, `protectedIds`, `finalInfectedIds`, `finalRecoveredIds`, `infectionEvents`, histories, and summary statistics. |
 
 ### Reproducibility architecture and paired counterfactuals (CRN)
 

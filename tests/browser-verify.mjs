@@ -145,7 +145,7 @@ try {
   assert.equal(experimentDownload.suggestedFilename(), `network-atlas-experiment-seed-${experimentState.seed}-3r-5s.json`);
   const experiment = JSON.parse(await readFile(await experimentDownload.path(), 'utf8'));
   assert.equal(experiment.format, 'network-atlas-repeated-experiment');
-  assert.equal(experiment.version, 5);
+  assert.equal(experiment.version, 6);
   assert.equal(experiment.scenario.prng, 'counter-fmix32-age-v1');
   assert.ok(!Number.isNaN(Date.parse(experiment.exportedAt)));
   assert.deepEqual(experiment.scenario.parameters, experimentState.params);
@@ -282,8 +282,14 @@ try {
   assert.ok((await page.locator('#protectionNote').textContent()).includes('0% eff.'));
   results.protectionEffectivenessControl = true;
   await page.locator('details.control-section summary', { hasText: 'Protection & recovery' }).click();
+  await page.locator('#sliderEdgeChurn').evaluate((input) => { input.value = '0.25'; input.dispatchEvent(new Event('input', { bubbles: true })); });
+  await page.waitForFunction(() => window.__SIM_STATE__().params.edgeChurn === 0.25, undefined, { timeout: 10000 });
+  assert.equal(await page.locator('#valEdgeChurn').textContent(), '25%');
+  assert.equal(await page.locator('#sliderEdgeChurn').getAttribute('aria-valuetext'), '25%');
+  assert.ok((await page.locator('#footerModelNote').textContent()).includes('Dynamic network (25% turnover/step)'));
+  results.edgeChurnControl = true;
   await page.locator('[data-preset="measlesPocket"]').click();
-  await page.waitForFunction(() => window.__SIM_STATE__().params.protectionBudget === 0 && window.__SIM_STATE__().params.protectionEffectiveness === 1, undefined, { timeout: 10000 });
+  await page.waitForFunction(() => window.__SIM_STATE__().params.protectionBudget === 0 && window.__SIM_STATE__().params.protectionEffectiveness === 1 && window.__SIM_STATE__().params.edgeChurn === 0, undefined, { timeout: 10000 });
 
   const downloadPromise = page.waitForEvent('download');
   await page.locator('#downloadBtn').click();
@@ -303,8 +309,9 @@ try {
   assert.equal(scenarioDownload.suggestedFilename(), `network-atlas-scenario-seed-${current.seed}-step-2.json`);
   const scenario = JSON.parse(await readFile(await scenarioDownload.path(), 'utf8'));
   assert.equal(scenario.format, 'network-atlas-scenario');
-  assert.equal(scenario.version, 5);
+  assert.equal(scenario.version, 6);
   assert.equal(scenario.scenario.prng, 'counter-fmix32-age-v1');
+  assert.ok(Array.isArray(scenario.initialConditions.initialEdges));
   assert.ok(!Number.isNaN(Date.parse(scenario.exportedAt)));
   assert.equal(scenario.scenario.seed, current.seed);
   assert.equal(scenario.scenario.maximumSteps, 500);

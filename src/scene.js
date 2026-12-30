@@ -232,7 +232,9 @@ export class NetworkScene {
         positions.push(a.position.x, a.position.y, a.position.z, b.position.x, b.position.y, b.position.z);
       }
       const geometry = new THREE.BufferGeometry();
-      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      const attr = new THREE.Float32BufferAttribute(positions, 3);
+      attr.setUsage(THREE.DynamicDrawUsage);
+      geometry.setAttribute('position', attr);
       const material = type === 'cross'
         ? new THREE.LineDashedMaterial({ color: 0xe6c979, transparent: true, opacity: 0.42, dashSize: 0.11, gapSize: 0.075 })
         : new THREE.LineBasicMaterial({ color: 0x9bb4b5, transparent: true, opacity: 0.16 });
@@ -240,6 +242,7 @@ export class NetworkScene {
       if (type === 'cross') lines.computeLineDistances();
       lines.userData.type = type;
       lines.userData.baseOpacity = material.opacity;
+      lines.userData.stride = stride;
       this.dynamic.add(lines);
       this.edgeLines.push(lines);
     }
@@ -334,8 +337,37 @@ export class NetworkScene {
     this.frontierLines.visible = this.display.frontier && this.frontierVisibleCount > 0;
   }
 
+  updateEdges() {
+    if (!this.network || !this.edgeLines.length) return;
+    const groups = { within: [], cross: [] };
+    for (const edge of this.network.edges) groups[edge.cross ? 'cross' : 'within'].push(edge);
+    for (const lines of this.edgeLines) {
+      const type = lines.userData.type;
+      const all = groups[type];
+      const stride = lines.userData.stride || 1;
+      const positions = lines.geometry.attributes.position;
+      const arr = positions.array;
+      let offset = 0;
+      for (let i = 0; i < all.length && offset + 5 < arr.length; i += stride) {
+        const { a, b } = all[i];
+        arr[offset++] = a.position.x;
+        arr[offset++] = a.position.y;
+        arr[offset++] = a.position.z;
+        arr[offset++] = b.position.x;
+        arr[offset++] = b.position.y;
+        arr[offset++] = b.position.z;
+      }
+      positions.needsUpdate = true;
+      if (type === 'cross') lines.computeLineDistances();
+    }
+  }
+
   updateNodes() {
     if (!this.network) return;
+    if ((this.network.params.edgeChurn || 0) > 0) {
+      this.updateEdges();
+      if (this.selectedId !== null) this.updateFocus();
+    }
     this.updateFrontier();
     const matrix = new THREE.Matrix4();
     const color = new THREE.Color();

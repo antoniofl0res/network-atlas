@@ -91,6 +91,11 @@
               <div class="dual-inputs"><input id="sliderKA" data-param="kA" type="range" min="1" max="16" step="1" value="6" aria-label="Group A mean target contacts per person"><input id="sliderKB" data-param="kB" type="range" min="1" max="16" step="1" value="6" aria-label="Group B mean target contacts per person"></div>
               <p class="feasibility" id="degreeNote">Each person’s target degree is drawn independently from Binomial(4k, 0.25).</p>
             </div>
+            <div class="dual-control">
+              <div class="control-label"><label for="sliderEdgeChurn">Contact turnover <span class="formula">&omega;</span></label><span class="control-hint">0% = static · swaps/step</span></div>
+              <div class="dual-values"><output id="valEdgeChurn" for="sliderEdgeChurn">0%</output></div>
+              <input id="sliderEdgeChurn" type="range" min="0" max="1" step="0.01" value="0" aria-label="Per-step contact turnover rate (degree- and mixing-preserving edge swaps)">
+            </div>
           </div>
         </details>
 

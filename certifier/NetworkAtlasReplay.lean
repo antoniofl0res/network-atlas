@@ -37,6 +37,7 @@ structure SimParams where
   protectionDirection     : ProtectionDirection := .inDir
   protectionEffectiveness : Float := 1.0
   recoveryRate            : Float := 0.0
+  edgeChurn               : Float := 0.0
   deriving Repr, Inhabited
 
 /-- Lightweight replayed network state for exact differential certification. -/
@@ -427,15 +428,77 @@ def stepOutbreakLegacy (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
     infectedAt := infAt, recoveredAt := recAt, infectionEvents := events,
     step := nextStep, rngState := s, boundaryDraws := bDraws }
 
-/-- Exact `v4`/`v5` replay of one synchronous `stepOutbreak(network)` step under infection-age
-    counter-based PRNG (`counter-fmix32-age-v1`) with leaky prevention effectiveness, recording
-    exact minimum-draw `sourceId` for `infectionEvents`. -/
+/-- Exact `v6` replay of `rewireEdges(network, stepIndex)` using exogenous, type-preserving
+    double-edge swaps driven by `DrawDomain.rewire` (`0x52455730`). -/
+def rewireEdges (net : ReplayedNetwork) (stepIndex : Nat) : ReplayedNetwork := Id.run do
+  let churn := net.params.edgeChurn
+  if churn <= 0.0 then return net
+  let n := net.nA + net.nB
+  let streamKey := net.initRandomState
+  let mut edges := net.edges
+  let mut edgeKeys : Std.HashSet (Nat × Nat) := {}
+  let mut poolAA : Array Nat := #[]
+  let mut poolBB : Array Nat := #[]
+  let mut poolAB : Array Nat := #[]
+  for idx in [0:edges.size] do
+    let (a, b) := edges[idx]!
+    edgeKeys := edgeKeys.insert (edgeCanonical a b)
+    if (a < net.nA) != (b < net.nA) then
+      poolAB := poolAB.push idx
+    else if a < net.nA then
+      poolAA := poolAA.push idx
+    else
+      poolBB := poolBB.push idx
+  let pools : Array (Array Nat) := #[poolAA, poolBB, poolAB]
+  for poolId in [0:3] do
+    let pool := pools[poolId]!
+    let m := pool.size
+    if m >= 2 then
+      let attempts := (Float.floor ((Float.ofNat m * churn) / 2.0)).toUInt64.toNat
+      for k in [0:attempts] do
+        let tag : UInt32 := ((UInt32.ofNat poolId) <<< (24 : UInt32)) ||| ((UInt32.ofNat k) &&& (0x00ffffff : UInt32))
+        let h1 := hashU32 streamKey DrawDomain.rewire.toUInt32 (UInt32.ofNat stepIndex) tag (0 : UInt32)
+        let h2 := hashU32 streamKey DrawDomain.rewire.toUInt32 (UInt32.ofNat stepIndex) tag (1 : UInt32)
+        let i := h1.toNat % m
+        let j := (i + 1 + (h2.toNat % (m - 1))) % m
+        let idx1 := pool[i]!
+        let idx2 := pool[j]!
+        let (u1, v1) := edges[idx1]!
+        let (u2, v2) := edges[idx2]!
+        let alt : Bool :=
+          if poolId < 2 then
+            let h3 := hashU32 streamKey DrawDomain.rewire.toUInt32 (UInt32.ofNat stepIndex) tag (2 : UInt32)
+            (h3 &&& (1 : UInt32)) == (1 : UInt32)
+          else
+            false
+        let (x1, y1, x2, y2) :=
+          if alt then (u1, u2, v1, v2) else (u1, v2, u2, v1)
+        if x1 != y1 && x2 != y2 then
+          let nk1 := edgeCanonical x1 y1
+          let nk2 := edgeCanonical x2 y2
+          if nk1 != nk2 && !edgeKeys.contains nk1 && !edgeKeys.contains nk2 then
+            edgeKeys := edgeKeys.erase (edgeCanonical u1 v1)
+            edgeKeys := edgeKeys.erase (edgeCanonical u2 v2)
+            edgeKeys := edgeKeys.insert nk1
+            edgeKeys := edgeKeys.insert nk2
+            edges := edges.set! idx1 (x1, y1)
+            edges := edges.set! idx2 (x2, y2)
+  let mut neighbors : Array (Array Nat) := Array.replicate n #[]
+  for (a, b) in edges do
+    neighbors := neighbors.set! a (neighbors[a]!.push b)
+    neighbors := neighbors.set! b (neighbors[b]!.push a)
+  return { net with edges := edges, neighbors := neighbors }
+
+/-- Exact `v4`/`v5`/`v6` replay of one synchronous `stepOutbreak(network)` step under
+    counter-based PRNG (`counter-fmix32-age-v1` when static, `counter-fmix32-step-v1` when
+    `edgeChurn > 0`) with leaky prevention effectiveness and post-step edge turnover. -/
 def stepOutbreakCounter (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
   let n := net.nA + net.nB
   let dir := net.params.protectionDirection
   let eff := net.params.protectionEffectiveness
   let fullBlock := eff >= 1.0
   let recRate := net.params.recoveryRate
+  let dynamicEdges := net.params.edgeChurn > 0.0
   let streamKey := net.initRandomState
   let currentStep := net.step
   let mut transmitted : Array (Nat × Nat) := #[]
@@ -454,11 +517,15 @@ def stepOutbreakCounter (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
             if net.infected[nb]! && !(fullBlock && dir == .outDir && net.isProtected[nb]!) then
               let pEdge := if dir == .outDir && net.isProtected[nb]! then pBase * (1.0 - eff) else pTargetIn
               if pEdge > 0.0 then
-                let infStep := match net.infectedAt[nb]! with
-                  | some t => t
-                  | none   => currentStep
-                let age := currentStep - infStep
-                let out := hashU32 streamKey DrawDomain.tx.toUInt32 (UInt32.ofNat age) (UInt32.ofNat nb) (UInt32.ofNat i)
+                let txKey :=
+                  if dynamicEdges then
+                    currentStep
+                  else
+                    let infStep := match net.infectedAt[nb]! with
+                      | some t => t
+                      | none   => currentStep
+                    currentStep - infStep
+                let out := hashU32 streamKey DrawDomain.tx.toUInt32 (UInt32.ofNat txKey) (UInt32.ofNat nb) (UInt32.ofNat i)
                 let u := drawToFloat out
                 if (u - pEdge).abs <= 1.0e-12 then
                   bDraws := bDraws + 1
@@ -500,10 +567,11 @@ def stepOutbreakCounter (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
     inf := inf.set! nid false
     recArr := recArr.set! nid true
     recAt := recAt.set! nid (some nextStep)
-  return { net with
+  let nextNet := { net with
     infected := inf, recovered := recArr, everInfected := ever,
     infectedAt := infAt, recoveredAt := recAt, infectionEvents := events,
     step := nextStep, boundaryDraws := bDraws }
+  if dynamicEdges then rewireEdges nextNet currentStep else nextNet
 
 /-- Run `steps` synchronous steps using the PRNG matching schema `ver` (`ver ≥ 4` = counter-based). -/
 def runStepsVersion (ver : Nat) (net : ReplayedNetwork) (steps : Nat) : ReplayedNetwork := Id.run do
@@ -512,9 +580,9 @@ def runStepsVersion (ver : Nat) (net : ReplayedNetwork) (steps : Nat) : Replayed
     cur := if ver >= 4 then stepOutbreakCounter cur else stepOutbreakLegacy cur
   return cur
 
-/-- Run `steps` synchronous steps (current `v5` counter-based PRNG with leaky protection). -/
+/-- Run `steps` synchronous steps (current `v6` counter-based PRNG with leaky protection and optional edge churn). -/
 def runSteps (net : ReplayedNetwork) (steps : Nat) : ReplayedNetwork :=
-  runStepsVersion 5 net steps
+  runStepsVersion 6 net steps
 
 /-- Summary counts from a replayed network (exact `Nat`). -/
 structure ReplayCounts where

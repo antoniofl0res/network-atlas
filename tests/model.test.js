@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  PRESETS, MAX_STEPS, SCHEMA_VERSION, OUTBREAK_PRNG_ID, DOMAIN_TX, DOMAIN_REC,
-  buildNetwork, stepOutbreak, resetOutbreak, getMetrics,
+  PRESETS, MAX_STEPS, SCHEMA_VERSION, OUTBREAK_PRNG_ID, OUTBREAK_PRNG_DYNAMIC_ID, DOMAIN_TX, DOMAIN_REC, DOMAIN_REW,
+  buildNetwork, stepOutbreak, resetOutbreak, rewireEdges, getMetrics,
   toggleInitialInfection, balanceMixing, meanField, log10ToProbability,
   probabilityToLog10, log10ToPrevalence, prevalenceToLog10, LOG10_PREVALENCE_ZERO,
   formatProbability, mulberry32, binomialDegree, mix32, hashU32, uniformDraw,
@@ -110,12 +110,15 @@ test('reset restores the exact initial state and outbreak trajectory', () => {
 });
 
 test('counter-based hash is deterministic, domain-separated, asymmetric, and in [0, 1)', () => {
-  assert.equal(SCHEMA_VERSION, 5);
+  assert.equal(SCHEMA_VERSION, 6);
   assert.equal(OUTBREAK_PRNG_ID, 'counter-fmix32-age-v1');
+  assert.equal(OUTBREAK_PRNG_DYNAMIC_ID, 'counter-fmix32-step-v1');
   const h0 = hashU32(0, 0, 0, 0, 0);
   assert.notEqual(h0, 0, 'Weyl constant avoids fmix32 zero fixed point');
   assert.equal(hashU32(42, DOMAIN_TX, 3, 7, 11), hashU32(42, DOMAIN_TX, 3, 7, 11));
   assert.notEqual(hashU32(42, DOMAIN_TX, 3, 7, 11), hashU32(42, DOMAIN_REC, 3, 7, 11));
+  assert.notEqual(hashU32(42, DOMAIN_TX, 3, 7, 11), hashU32(42, DOMAIN_REW, 3, 7, 11));
+  assert.notEqual(hashU32(42, DOMAIN_REC, 3, 7, 11), hashU32(42, DOMAIN_REW, 3, 7, 11));
   assert.notEqual(hashU32(42, DOMAIN_TX, 3, 7, 11), hashU32(42, DOMAIN_TX, 3, 11, 7));
   assert.equal(mix32(0), 0);
   for (let i = 0; i < 64; i += 1) {
@@ -586,4 +589,124 @@ test('CRN infection-age coupling: protectionBudget is strictly monotone pathwise
       }
     }
   }
+});
+
+test('edgeChurn normalization defaults undefined/null/NaN to 0, clamps to [0, 1], and switches PRNG ID', () => {
+  const nDef = buildNetwork({ ...PRESETS.equal, edgeChurn: undefined }, 101);
+  const nNull = buildNetwork({ ...PRESETS.equal, edgeChurn: null }, 101);
+  const nNaN = buildNetwork({ ...PRESETS.equal, edgeChurn: Number.NaN }, 101);
+  const nNeg = buildNetwork({ ...PRESETS.equal, edgeChurn: -0.5 }, 101);
+  const nHigh = buildNetwork({ ...PRESETS.equal, edgeChurn: 2.5 }, 101);
+  assert.equal(nDef.params.edgeChurn, 0);
+  assert.equal(nNull.params.edgeChurn, 0);
+  assert.equal(nNaN.params.edgeChurn, 0);
+  assert.equal(nNeg.params.edgeChurn, 0);
+  assert.equal(nHigh.params.edgeChurn, 1);
+  assert.equal(nDef.prng, OUTBREAK_PRNG_ID);
+  assert.equal(nHigh.prng, OUTBREAK_PRNG_DYNAMIC_ID);
+});
+
+test('edgeChurn > 0 strictly conserves simple-graph invariant, per-node degrees, cross degrees, and edge partition', () => {
+  const net = buildNetwork({ ...PRESETS.caregiverBridge, nA: 120, nB: 60, edgeChurn: 0.4 }, 4242);
+  const initDegrees = net.nodes.map((node) => node.neighbors.length);
+  const initCrossDegrees = net.nodes.map((node) => node.neighbors.filter((nb) => nb.group !== node.group).length);
+  const initEdgeCount = net.edges.length;
+  const initCrossEdges = net.edges.filter((e) => e.cross).length;
+  const initEdgeSet = new Set(net.edges.map(edgeKey));
+
+  for (let step = 0; step < 30; step += 1) {
+    stepOutbreak(net);
+    assert.equal(net.edges.length, initEdgeCount);
+    assert.equal(net.edges.filter((e) => e.cross).length, initCrossEdges);
+    const seen = new Set();
+    for (const e of net.edges) {
+      assert.notEqual(e.a.id, e.b.id, 'no self-loops after rewiring');
+      assert.equal(e.cross, e.a.group !== e.b.group, 'cross flag remains accurate');
+      const k = edgeKey(e);
+      assert.equal(seen.has(k), false, 'no duplicate edges after rewiring');
+      seen.add(k);
+    }
+    for (const node of net.nodes) {
+      assert.equal(node.neighbors.length, initDegrees[node.id], 'total degree conserved');
+      const crossDeg = node.neighbors.filter((nb) => nb.group !== node.group).length;
+      assert.equal(crossDeg, initCrossDegrees[node.id], 'cross-group degree conserved');
+      for (const nb of node.neighbors) {
+        assert.ok(seen.has(edgeKey({ a: node, b: nb })), 'adjacency list matches edge list');
+      }
+    }
+  }
+  const finalEdgeSet = new Set(net.edges.map(edgeKey));
+  let diff = 0;
+  for (const k of initEdgeSet) if (!finalEdgeSet.has(k)) diff += 1;
+  assert.ok(diff > 0, 'rewiring must actually change edges when edgeChurn > 0');
+});
+
+test('resetOutbreak restores exact initial edges and reproduces identical dynamic-edge trajectory', () => {
+  const net = buildNetwork({ ...PRESETS.hivCore, nA: 150, nB: 40, edgeChurn: 0.35 }, 7777);
+  const initKeys = net.edges.map(edgeKey).sort();
+  for (let s = 0; s < 15; s += 1) stepOutbreak(net);
+  const run1Edges = net.edges.map(edgeKey).sort();
+  const run1Events = net.infectionEvents.map((e) => ({ ...e }));
+
+  resetOutbreak(net);
+  assert.deepEqual(net.edges.map(edgeKey).sort(), initKeys);
+  assert.equal(rewireEdges(net, 0) > 0, true);
+  resetOutbreak(net);
+  assert.deepEqual(net.edges.map(edgeKey).sort(), initKeys);
+
+  for (let s = 0; s < 15; s += 1) stepOutbreak(net);
+  assert.deepEqual(net.edges.map(edgeKey).sort(), run1Edges);
+  assert.deepEqual(net.infectionEvents, run1Events);
+});
+
+test('CRN step-keyed coupling under edgeChurn > 0: protection and pA/pB are strictly monotone pathwise in SI', () => {
+  const budgets = [0, 30, 80];
+  for (const protectionDirection of ['in', 'out']) {
+    const nets = budgets.map((protectionBudget) => buildNetwork({
+      ...PRESETS.equal,
+      nA: 100,
+      nB: 40,
+      protectionBudget,
+      protectionRule: 'highest-degree',
+      protectionDirection,
+      protectionEffectiveness: 0.65,
+      recoveryRate: 0,
+      edgeChurn: 0.3,
+    }, 31415));
+    for (let step = 0; step < 15; step += 1) {
+      for (const net of nets) stepOutbreak(net);
+      // Exogenous graph sequence must be identical across paired counterfactuals
+      assert.deepEqual(nets[0].edges.map(edgeKey), nets[1].edges.map(edgeKey));
+      assert.deepEqual(nets[1].edges.map(edgeKey), nets[2].edges.map(edgeKey));
+      for (let b = 0; b < nets.length - 1; b += 1) {
+        const lessProt = nets[b];
+        const moreProt = nets[b + 1];
+        for (let id = 0; id < lessProt.nodes.length; id += 1) {
+          if (moreProt.nodes[id].everInfected) {
+            assert.equal(lessProt.nodes[id].everInfected, true);
+            assert.ok(moreProt.nodes[id].infectedAt >= lessProt.nodes[id].infectedAt);
+          }
+        }
+      }
+    }
+  }
+});
+
+test('contact turnover reduces artificial localSaturation on clustered chronic SI outbreaks', () => {
+  const base = { ...PRESETS.equal, nA: 240, nB: 80, kA: 4, kB: 4, pA: 0.08, pB: 0.08, cA: 0.04, cB: 0.04, recoveryRate: 0 };
+  const staticNet = buildNetwork({ ...base, edgeChurn: 0 }, 2026);
+  const churnNet = buildNetwork({ ...base, edgeChurn: 0.5 }, 2026);
+  let staticSatSum = 0;
+  let churnSatSum = 0;
+  const steps = 12;
+  for (let s = 0; s < steps; s += 1) {
+    stepOutbreak(staticNet);
+    stepOutbreak(churnNet);
+    staticSatSum += getMetrics(staticNet).localSaturation ?? 0;
+    churnSatSum += getMetrics(churnNet).localSaturation ?? 0;
+  }
+  assert.ok(
+    churnSatSum / steps < staticSatSum / steps,
+    `expected lower mean localSaturation with churn (${(churnSatSum / steps).toFixed(3)}) than static (${(staticSatSum / steps).toFixed(3)})`,
+  );
 });

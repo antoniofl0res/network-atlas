@@ -10,7 +10,7 @@ import {
   UserRound, Plus, X, BarChart3, FileJson, Camera, CirclePlay, ExternalLink,
 } from 'lucide';
 import {
-  PRESETS, MAX_STEPS, SCHEMA_VERSION, OUTBREAK_PRNG_ID,
+  PRESETS, MAX_STEPS, SCHEMA_VERSION, OUTBREAK_PRNG_ID, OUTBREAK_PRNG_DYNAMIC_ID,
   buildNetwork, stepOutbreak, resetOutbreak, toggleInitialInfection,
   getMetrics, updateRisks, meanField, balanceMixing, minimumMixing, percent, signedPP, clamp,
   formatProbability, log10ToProbability, probabilityToLog10, log10ToPrevalence, prevalenceToLog10,
@@ -26,7 +26,7 @@ refreshIcons();
 
 const $ = (id) => document.getElementById(id);
 const paramsKeys = ['nA', 'nB', 'sA', 'sB', 'cA', 'cB', 'kA', 'kB', 'pA', 'pB'];
-const allParamKeys = [...paramsKeys, 'protectionBudget', 'protectionRule', 'protectionDirection', 'protectionEffectiveness', 'recoveryRate'];
+const allParamKeys = [...paramsKeys, 'protectionBudget', 'protectionRule', 'protectionDirection', 'protectionEffectiveness', 'recoveryRate', 'edgeChurn'];
 const state = {
   params: { ...PRESETS.measlesPocket },
   seed: 271828,
@@ -132,6 +132,10 @@ function syncControls() {
   $('sliderProtectionEffectiveness').setAttribute('aria-valuetext', percent(eff, 0));
   $('sliderRecoveryRate').value = p.recoveryRate ?? 0;
   $('valRecoveryRate').textContent = percent(p.recoveryRate ?? 0, 0);
+  const churn = p.edgeChurn ?? 0;
+  $('sliderEdgeChurn').value = churn;
+  $('valEdgeChurn').textContent = percent(churn, 0);
+  $('sliderEdgeChurn').setAttribute('aria-valuetext', percent(churn, 0));
   const minA = minimumMixing('A', p);
   const minB = minimumMixing('B', p);
   const active = minA > 0 ? `Reciprocity sets the minimum sA to ${minA.toFixed(2)}.` : minB > 0 ? `Reciprocity sets the minimum sB to ${minB.toFixed(2)}.` : 'Cross-group ties are balanced automatically.';
@@ -146,10 +150,12 @@ function updateUI() {
   const p = state.network.params;
   const hasRec = (p.recoveryRate || 0) > 0;
   const hasProt = (p.protectionBudget || 0) > 0;
+  const churn = p.edgeChurn || 0;
+  const netLabel = churn > 0 ? `Dynamic network (${percent(churn, 0)} turnover/step)` : 'Static network';
   $('modelTagLabel').textContent = hasRec ? 'Synchronous SIR model' : 'Synchronous SI model';
   $('footerModelNote').textContent = hasRec
-    ? 'Static network · SIR recovery · Independent transmission draws'
-    : 'Static network · No recovery · Independent transmission draws';
+    ? `${netLabel} · SIR recovery · Independent transmission draws`
+    : `${netLabel} · No recovery · Independent transmission draws`;
   $('metricA').textContent = percent(m.A.prevalence);
   $('metricB').textContent = percent(m.B.prevalence);
   $('metricACount').textContent = hasRec
@@ -288,7 +294,15 @@ function doStep() {
   state.scene?.updateNodes();
   state.scene?.animateTransmission(transmissions);
   updateUI();
-  if (!state.network.nodes.some((node) => (!node.infected && !node.recovered && node.risk > 0) || ((state.network.params.recoveryRate || 0) > 0 && node.infected))) {
+  const p = state.network.params;
+  const hasDynamicChurn = (p.edgeChurn || 0) > 0;
+  const dir = p.protectionDirection || 'in';
+  const fullBlock = (p.protectionEffectiveness ?? 1) >= 1;
+  const hasActiveSpread = state.network.nodes.some((node) => (!node.infected && !node.recovered && node.risk > 0) || ((p.recoveryRate || 0) > 0 && node.infected));
+  const canReconnect = hasDynamicChurn
+    && state.network.nodes.some((node) => node.infected && node.neighbors.length > 0 && !(fullBlock && dir === 'out' && node.protected))
+    && state.network.nodes.some((node) => !node.infected && !node.recovered && node.neighbors.length > 0 && !(fullBlock && dir === 'in' && node.protected));
+  if (!hasActiveSpread && !canReconnect) {
     stopPlayback();
     showToast('No remaining active transmissions or recoveries.');
     return;
@@ -427,7 +441,7 @@ function downloadScenario() {
     scenario: {
       name: $('sceneScenario').textContent,
       seed: state.seed,
-      prng: OUTBREAK_PRNG_ID,
+      prng: network.prng || OUTBREAK_PRNG_ID,
       parameters: { ...network.params },
       maximumSteps: MAX_STEPS,
     },
@@ -435,6 +449,7 @@ function downloadScenario() {
       randomState: network.randomState,
       infectedIds: network.nodes.filter((node) => node.initial).map((node) => node.id),
       protectedIds: network.nodes.filter((node) => node.protected).map((node) => node.id),
+      initialEdges: (network.initialEdges || network.edges.map((edge) => [edge.a.id, edge.b.id])).map(([a, b]) => [a, b]),
       prevalence: initialPrevalence,
     },
     current: {
@@ -684,7 +699,7 @@ function downloadExperimentJSON() {
       name: $('sceneScenario').textContent,
       description,
       baseSeed: result.baseSeed,
-      prng: OUTBREAK_PRNG_ID,
+      prng: (result.params.edgeChurn || 0) > 0 ? OUTBREAK_PRNG_DYNAMIC_ID : OUTBREAK_PRNG_ID,
       parameters: { ...result.params },
     },
     design: {
@@ -711,6 +726,14 @@ function downloadExperimentJSON() {
 
 // Controls
 for (const key of paramsKeys) $(`slider${key.toUpperCase()}`).addEventListener('input', handleSlider);
+$('sliderEdgeChurn').addEventListener('input', (event) => {
+  const parsed = Number.parseFloat(event.currentTarget.value);
+  state.params.edgeChurn = Number.isFinite(parsed) ? clamp(parsed, 0, 1) : 0;
+  markCustom();
+  syncControls();
+  clearTimeout(state.rebuildTimer);
+  state.rebuildTimer = setTimeout(() => rebuildNetwork(), 130);
+});
 $('sliderProtectionBudget').addEventListener('input', (event) => {
   state.params.protectionBudget = Number.parseInt(event.currentTarget.value, 10) || 0;
   markCustom();

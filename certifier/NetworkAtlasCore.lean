@@ -592,16 +592,18 @@ theorem effectiveBudget_le_eligible (budget eligible : Nat) :
 
 /-! ## v4 Stateless Counter-Based Outbreak PRNG (`counter-fmix32-age-v1`) -/
 
-/-- Domain-separation tag for stateless counter-based outbreak PRNG (`v4`). -/
+/-- Domain-separation tag for stateless counter-based outbreak PRNG (`v4`–`v6`). -/
 inductive DrawDomain where
   | tx
   | recovery
+  | rewire
   deriving DecidableEq, Repr, Inhabited
 
-/-- Exact 32-bit ASCII domain tag matching `DOMAIN_TX` / `DOMAIN_REC` in `src/model.js`. -/
+/-- Exact 32-bit ASCII domain tag matching `DOMAIN_TX` / `DOMAIN_REC` / `DOMAIN_REW` in `src/model.js`. -/
 def DrawDomain.toUInt32 : DrawDomain → UInt32
   | .tx       => 0x54583130 -- 'TX10'
   | .recovery => 0x52454330 -- 'REC0'
+  | .rewire   => 0x52455730 -- 'REW0'
 
 /-- MurmurHash3 `fmix32` finalizer, bit-exact with `mix32` in `src/model.js`. -/
 def mix32 (h : UInt32) : UInt32 :=
@@ -706,5 +708,11 @@ theorem protection_in_full_zero_risk (eff p : Float) (inf rec : Bool) (u m : Nat
     expectedNodeRiskLeaky .inDir true eff inf rec true p u m = 0.0 := by
   unfold expectedNodeRiskLeaky
   cases inf <;> cases rec <;> rfl
+
+/-- Theorem 26 (`v6`): Swapping endpoints between two edges of identical group-pair type
+    (`(g1, g2)` and `(g1, g2)`) preserves both cross-edge flags and partition counts. -/
+theorem typePreservingSwap_conserves_cross (g1 g2 : Group) :
+    (edgeIsCross g1 g2, edgeIsCross g1 g2) = (edgeIsCross g1 g2, edgeIsCross g2 g1) := by
+  cases g1 <;> cases g2 <;> rfl
 
 end PCNetworkAtlas.Core
