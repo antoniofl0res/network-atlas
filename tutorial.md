@@ -8,7 +8,7 @@ Network Atlas is a free, browser-based 3D outbreak simulator designed to help pu
 This guide has two parts:
 
 - **Part 1: Public health and teaching guide** covers everything you need to run scenarios in the browser, test prevention strategies, make fair "what-if" comparisons, and save figures or spreadsheets.
-- **Part 2: Advanced, data analysis, and GitHub** is an optional technical reference for data analysts and developers covering v5 JSON export schemas, random-number reproducibility, local setup, and formal Lean 4 verification.
+- **Part 2: Advanced, data analysis, and GitHub** is an optional technical reference for data analysts and developers covering v6 JSON export schemas, random-number reproducibility, local setup, and formal Lean 4 verification.
 
 ## Video tutorial
 
@@ -121,14 +121,14 @@ Beyond PNG snapshots and step-level CSV trajectories, Network Atlas exports comp
 ```mermaid
 flowchart LR
     A["Seed & Parameters"] --> B["Contact Network (mulberry32)"]
-    B --> C["Outbreak Steps (counter-fmix32-age-v1)"]
-    C --> D["v5 JSON / CSV Export"]
+    B --> C["Outbreak Steps (counter-fmix32-age-v1 / step-v1)"]
+    C --> D["v6 JSON / CSV Export"]
     C --> E["3D View & Charts"]
     D --> F["Lean 4 Certifier"]
 ```
 
 - **Network construction (`mulberry32(seed)`):** Each person draws an independent target degree from `Binomial(4k, 0.25)` (expectation `k`, range `0–4k`). Stubs are paired within and across groups while rejecting self-links and duplicate edges. Note that `buildNetwork` balances stub parity against Group A only; when total target stubs are odd, Group B has at least one unmatched stub (`sum(degreeTarget) = 2|E| + unmatched`).
-- **Outbreak draws (`counter-fmix32-age-v1`):** Transmissions and recoveries use a stateless infection-age counter-based PRNG (iterative Murmur3 `fmix32`) keyed on `(streamKey, domain, age, sourceId, targetId)` for transmissions and `(streamKey, domain, age, nodeId, 0)` for recoveries, where `streamKey = (seed ^ 0x9e3779b9) >>> 0` is stored in `initialConditions.randomState` (and `replicates[i].initialRandomState`). Because draws depend only on local coordinates and infection age, changing `protectionBudget`, `protectionEffectiveness`, `pA`/`pB`, or `recoveryRate` on a fixed seed preserves strict Common Random Numbers (CRN) and pathwise monotonicity in both SI and SIR modes.
+- **Outbreak draws (`counter-fmix32-age-v1` / `counter-fmix32-step-v1`):** Transmissions and recoveries use a stateless counter-based PRNG (iterative Murmur3 `fmix32`), where `streamKey = (seed ^ 0x9e3779b9) >>> 0` is stored in `initialConditions.randomState` (and `replicates[i].initialRandomState`). Static runs (`edgeChurn = 0`) key transmissions on infection age (`counter-fmix32-age-v1`); dynamic-edge runs (`edgeChurn > 0`) key transmissions on step index (`counter-fmix32-step-v1`) alongside exogenous, degree- and mixing-preserving double-edge swaps (`DOMAIN_REW`). Because draws and edge swaps never depend on infection history, changing `protectionBudget`, `protectionEffectiveness`, `pA`/`pB`, or `recoveryRate` on a fixed seed preserves strict Common Random Numbers (CRN) and pathwise monotonicity in both SI and SIR modes.
 
 ### Local development and unit tests
 
@@ -145,7 +145,7 @@ npm run build # Production bundle in dist/
 
 ### Zero-dependency Lean 4 certifier
 
-Network Atlas includes a zero-dependency Lean 4 reference engine (`certifier/`, pinned to `leanprover/lean4:v4.37.1`, `packages = []`) that checks universal structural and monotonicity invariants and performs bit-exact differential replay of `v1–v5` exports (requires `elan`):
+Network Atlas includes a zero-dependency Lean 4 reference engine (`certifier/`, pinned to `leanprover/lean4:v4.37.1`, `packages = []`) that checks universal structural and monotonicity invariants and performs bit-exact differential replay of `v1–v6` exports (requires `elan`):
 
 ```bash
 cd certifier && lake build && cd ..
@@ -160,7 +160,7 @@ node certifier/ci-verify.mjs
 
 > Built for exploration, not outbreak forecasting: group labels represent model categories rather than biological attributes, raw group gaps do not identify their own cause, and network outcomes are statistically dependent so ordinary individual-level confidence intervals can mislead.
 
-Network Atlas uses a static contact network and omits latent/exposed stages, time-varying adherence or dynamic uptake, testing and contact-tracing delays, and empirical demographic calibration.
+Network Atlas models either a static contact network (`ω = 0`) or exogenous, degree- and mixing-preserving contact turnover (`ω > 0`) with fixed `t = 0` protection allocation; it omits endogenous partner changes, latent/exposed stages, time-varying adherence or dynamic uptake, testing and contact-tracing delays, and empirical demographic calibration.
 
 ## License
 
