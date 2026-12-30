@@ -46,9 +46,15 @@ CI-verified on every commit via both a **Vite build + Playwright browser suite**
 
 ```bash
 npm ci
-npm test      # 36 Node unit tests (tests/model.test.js)
+npm test      # Node unit tests (tests/model.test.js, tests/run-experiment.test.js)
 npm run dev   # Vite dev server
 npm run build # Production bundle in dist/
+```
+
+For headless batch experiments, parameter sweeps, and paired counterfactual comparisons (`scripts/run-experiment.mjs`, `examples/experiment.json`; see [`AGENTS.md`](AGENTS.md) for flags and output schema):
+
+```bash
+npm run experiment -- --config examples/experiment.json --summary-only
 ```
 
 To run the Lean 4 certifier locally (requires `elan`):

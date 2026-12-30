@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "node --test tests/model.test.js"
+    "test": "node --test tests/model.test.js tests/run-experiment.test.js",
+    "experiment": "node scripts/run-experiment.mjs"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "^6.0.0",
