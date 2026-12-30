@@ -20,25 +20,42 @@ open PCNetworkAtlas.Core
 
 namespace PCNetworkAtlas.Replay
 
-/-- Simulation parameters matching `scenario.parameters` in `src/model.js` (v1–v5). -/
+/-- Simulation parameters matching `scenario.parameters` in `src/model.js` (v1–v7). -/
 structure SimParams where
-  nA                      : Nat
-  nB                      : Nat
-  sA                      : Float
-  sB                      : Float
-  cA                      : Float
-  cB                      : Float
-  kA                      : Nat
-  kB                      : Nat
-  pA                      : Float
-  pB                      : Float
-  protectionBudget        : Nat := 0
-  protectionRule          : ProtectionRule := .random
-  protectionDirection     : ProtectionDirection := .inDir
-  protectionEffectiveness : Float := 1.0
-  recoveryRate            : Float := 0.0
-  edgeChurn               : Float := 0.0
+  nA                         : Nat
+  nB                         : Nat
+  sA                         : Float
+  sB                         : Float
+  cA                         : Float
+  cB                         : Float
+  kA                         : Nat
+  kB                         : Nat
+  pA                         : Float
+  pB                         : Float
+  protectionBudget           : Nat := 0
+  protectionRule             : ProtectionRule := .random
+  protectionDirection        : ProtectionDirection := .inDir
+  protectionEffectiveness    : Float := 1.0
+  protectionInBudget         : Nat := 0
+  protectionInRule           : ProtectionRule := .random
+  protectionInEffectiveness  : Float := 1.0
+  protectionOutBudget        : Nat := 0
+  protectionOutRule          : ProtectionRule := .random
+  protectionOutEffectiveness : Float := 1.0
+  recoveryRate               : Float := 0.0
+  edgeChurn                  : Float := 0.0
   deriving Repr, Inhabited
+
+/-- Domain separation constants for decoupled `both` protection allocation (`v7`). -/
+def domainProtIn  : UInt32 := 0x5052494e
+def domainProtOut : UInt32 := 0x50524f54
+
+/-- Effective `(effIn, effOut)` pair for `SimParams`. -/
+def effectiveProtectionEffs (params : SimParams) : Float × Float :=
+  match params.protectionDirection with
+  | .bothDir => (params.protectionInEffectiveness, params.protectionOutEffectiveness)
+  | .outDir  => (0.0, params.protectionEffectiveness)
+  | .inDir   => (params.protectionEffectiveness, 0.0)
 
 /-- Lightweight replayed network state for exact differential certification. -/
 structure ReplayedNetwork where
@@ -55,6 +72,8 @@ structure ReplayedNetwork where
   recovered       : Array Bool
   everInfected    : Array Bool
   isProtected     : Array Bool
+  isProtectedIn   : Array Bool
+  isProtectedOut  : Array Bool
   infectedAt      : Array (Option Nat)
   recoveredAt     : Array (Option Nat)
   initialIds      : Array Nat
@@ -313,43 +332,68 @@ def buildNetwork (params : SimParams) (seed : Int) : ReplayedNetwork := Id.run d
       everInfected := everInfected.set! nid true
       infectedAt := infectedAt.set! nid (some 0)
 
-  -- Allocate protected slots (0 PRNG draws when protectionBudget == 0)
-  let mut isProtected : Array Bool := Array.replicate n false
-  if params.protectionBudget > 0 then
+  -- Allocate protected slots (0 PRNG draws when budget == 0; decoupled streams for `bothDir`)
+  let selectSlots (budget : Nat) (rule : ProtectionRule) (inOnly : Bool) (rngState : UInt32) : Array Nat := Id.run do
+    if budget == 0 then return #[]
     let mut elig : Array Nat := #[]
     for i in [0:n] do
-      if params.protectionDirection == .outDir || !initial[i]! then
+      if !inOnly || !initial[i]! then
         elig := elig.push i
-    let eff := min params.protectionBudget elig.size
-    if eff > 0 then
-      let ordered : Array Nat :=
-        match params.protectionRule with
-        | .random =>
-          let (shuf, _) := fisherYatesShuffle elig s
-          shuf
-        | .highestDegree =>
-          elig.qsort fun a b =>
-            let da := neighbors[a]!.size
-            let db := neighbors[b]!.size
-            if da != db then da > db else a < b
-        | .bridge => (Id.run do
-            let mut crossArr : Array Nat := Array.mkEmpty n
-            for u in [0:n] do
-              let isA := u < nA
-              let mut c : Nat := 0
-              for nb in neighbors[u]! do
-                if (nb < nA) != isA then c := c + 1
-              crossArr := crossArr.push c
-            return elig.qsort fun a b =>
-              let ca := crossArr[a]!
-              let cb := crossArr[b]!
-              if ca != cb then ca > cb
-              else
-                let da := neighbors[a]!.size
-                let db := neighbors[b]!.size
-                if da != db then da > db else a < b)
-      for i in [0:eff] do
-        isProtected := isProtected.set! ordered[i]! true
+    let eff := min budget elig.size
+    if eff == 0 then return #[]
+    let ordered : Array Nat :=
+      match rule with
+      | .random =>
+        let (shuf, _) := fisherYatesShuffle elig rngState
+        shuf
+      | .highestDegree =>
+        elig.qsort fun a b =>
+          let da := neighbors[a]!.size
+          let db := neighbors[b]!.size
+          if da != db then da > db else a < b
+      | .bridge => (Id.run do
+          let mut crossArr : Array Nat := Array.mkEmpty n
+          for u in [0:n] do
+            let isA := u < nA
+            let mut c : Nat := 0
+            for nb in neighbors[u]! do
+              if (nb < nA) != isA then c := c + 1
+            crossArr := crossArr.push c
+          return elig.qsort fun a b =>
+            let ca := crossArr[a]!
+            let cb := crossArr[b]!
+            if ca != cb then ca > cb
+            else
+              let da := neighbors[a]!.size
+              let db := neighbors[b]!.size
+              if da != db then da > db else a < b)
+    let mut chosen : Array Nat := Array.mkEmpty eff
+    for i in [0:eff] do
+      chosen := chosen.push ordered[i]!
+    return chosen
+
+  let mut isProtected : Array Bool := Array.replicate n false
+  let mut isProtectedIn : Array Bool := Array.replicate n false
+  let mut isProtectedOut : Array Bool := Array.replicate n false
+  match params.protectionDirection with
+  | .bothDir =>
+    let inSeed := (normalizeUInt32 seed) ^^^ domainProtIn
+    let outSeed := (normalizeUInt32 seed) ^^^ domainProtOut
+    for nid in selectSlots params.protectionInBudget params.protectionInRule true inSeed do
+      isProtectedIn := isProtectedIn.set! nid true
+    for nid in selectSlots params.protectionOutBudget params.protectionOutRule false outSeed do
+      isProtectedOut := isProtectedOut.set! nid true
+    for i in [0:n] do
+      if isProtectedIn[i]! || isProtectedOut[i]! then
+        isProtected := isProtected.set! i true
+  | .outDir =>
+    for nid in selectSlots params.protectionBudget params.protectionRule false s do
+      isProtectedOut := isProtectedOut.set! nid true
+      isProtected := isProtected.set! nid true
+  | .inDir =>
+    for nid in selectSlots params.protectionBudget params.protectionRule true s do
+      isProtectedIn := isProtectedIn.set! nid true
+      isProtected := isProtected.set! nid true
 
   let mut initialIds : Array Nat := #[]
   let mut protectedIds : Array Nat := #[]
@@ -360,8 +404,8 @@ def buildNetwork (params : SimParams) (seed : Int) : ReplayedNetwork := Id.run d
   let initRand := initialRandomStateU32 seed
   return {
     params, seed, nA, nB, degreeTargets, neighbors, edges, unmatched,
-    initial, infected, recovered, everInfected, isProtected, infectedAt, recoveredAt,
-    initialIds, protectedIds, infectionEvents := #[],
+    initial, infected, recovered, everInfected, isProtected, isProtectedIn, isProtectedOut,
+    infectedAt, recoveredAt, initialIds, protectedIds, infectionEvents := #[],
     step := 0, initRandomState := initRand, rngState := initRand, boundaryDraws := 0
   }
 
@@ -489,14 +533,14 @@ def rewireEdges (net : ReplayedNetwork) (stepIndex : Nat) : ReplayedNetwork := I
     neighbors := neighbors.set! b (neighbors[b]!.push a)
   return { net with edges := edges, neighbors := neighbors }
 
-/-- Exact `v4`/`v5`/`v6` replay of one synchronous `stepOutbreak(network)` step under
+/-- Exact `v4`–`v7` replay of one synchronous `stepOutbreak(network)` step under
     counter-based PRNG (`counter-fmix32-age-v1` when static, `counter-fmix32-step-v1` when
-    `edgeChurn > 0`) with leaky prevention effectiveness and post-step edge turnover. -/
+    `edgeChurn > 0`) with independent leaky `In`/`Out` prevention effectiveness and post-step edge turnover. -/
 def stepOutbreakCounter (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
   let n := net.nA + net.nB
-  let dir := net.params.protectionDirection
-  let eff := net.params.protectionEffectiveness
-  let fullBlock := eff >= 1.0
+  let (effIn, effOut) := effectiveProtectionEffs net.params
+  let fullBlockIn := effIn >= 1.0
+  let fullBlockOut := effOut >= 1.0
   let recRate := net.params.recoveryRate
   let dynamicEdges := net.params.edgeChurn > 0.0
   let streamKey := net.initRandomState
@@ -505,17 +549,17 @@ def stepOutbreakCounter (net : ReplayedNetwork) : ReplayedNetwork := Id.run do
   let mut newlyRecovered : Array Nat := #[]
   let mut bDraws := net.boundaryDraws
   for i in [0:n] do
-    let blockedIn := fullBlock && dir == .inDir && net.isProtected[i]!
+    let blockedIn := fullBlockIn && net.isProtectedIn[i]!
     if !net.infected[i]! && !net.recovered[i]! && !blockedIn then
       let pBase := if i < net.nA then net.params.pA else net.params.pB
       if pBase > 0.0 then
-        let pTargetIn := if dir == .inDir && net.isProtected[i]! then pBase * (1.0 - eff) else pBase
+        let pTargetIn := if net.isProtectedIn[i]! then pBase * (1.0 - effIn) else pBase
         if pTargetIn > 0.0 then
           let nbs := net.neighbors[i]!
           let mut bestSrc : Option (UInt32 × Nat) := none
           for nb in nbs do
-            if net.infected[nb]! && !(fullBlock && dir == .outDir && net.isProtected[nb]!) then
-              let pEdge := if dir == .outDir && net.isProtected[nb]! then pBase * (1.0 - eff) else pTargetIn
+            if net.infected[nb]! && !(fullBlockOut && net.isProtectedOut[nb]!) then
+              let pEdge := if net.isProtectedOut[nb]! then pTargetIn * (1.0 - effOut) else pTargetIn
               if pEdge > 0.0 then
                 let txKey :=
                   if dynamicEdges then
@@ -580,9 +624,9 @@ def runStepsVersion (ver : Nat) (net : ReplayedNetwork) (steps : Nat) : Replayed
     cur := if ver >= 4 then stepOutbreakCounter cur else stepOutbreakLegacy cur
   return cur
 
-/-- Run `steps` synchronous steps (current `v6` counter-based PRNG with leaky protection and optional edge churn). -/
+/-- Run `steps` synchronous steps (current `v7` counter-based PRNG with independent leaky protection and optional edge churn). -/
 def runSteps (net : ReplayedNetwork) (steps : Nat) : ReplayedNetwork :=
-  runStepsVersion 6 net steps
+  runStepsVersion 7 net steps
 
 /-- Summary counts from a replayed network (exact `Nat`). -/
 structure ReplayCounts where
@@ -634,13 +678,15 @@ def computeCounts (net : ReplayedNetwork) : ReplayCounts := Id.run do
         if isEver then cumB := cumB + 1
       if isProt then protB := protB + 1
       if isIso then isoB := isoB + 1
-  let dir := net.params.protectionDirection
-  let eff := net.params.protectionEffectiveness
+  let (effIn, effOut) := effectiveProtectionEffs net.params
+  let fullBlockIn := effIn >= 1.0
+  let fullBlockOut := effOut >= 1.0
   let mut cross := 0; let mut within := 0; let mut disc := 0
   for (a, b) in net.edges do
     if (a < net.nA) != (b < net.nA) then cross := cross + 1 else within := within + 1
-    if edgeIsDiscordantV5 dir eff net.infected[a]! net.everInfected[a]! net.isProtected[a]!
-         net.infected[b]! net.everInfected[b]! net.isProtected[b]! then
+    if edgeIsDiscordantV7 fullBlockIn fullBlockOut
+         net.infected[a]! net.everInfected[a]! net.isProtectedIn[a]! net.isProtectedOut[a]!
+         net.infected[b]! net.everInfected[b]! net.isProtectedIn[b]! net.isProtectedOut[b]! then
       disc := disc + 1
   return { infA, recA, everA, cumA, eligA, protA, isoA,
            infB, recB, everB, cumB, eligB, protB, isoB,

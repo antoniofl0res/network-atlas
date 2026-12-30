@@ -69,7 +69,7 @@ When protection or recovery is active, the sidebar's **Mean-field check** switch
 | **Per-contact acquisition risk** | `0.01%–100%` | Chance that a susceptible person acquires infection from one infectious contact in a single step. |
 | **Protected slots** | `0–500` people (step 10) | Fixed intervention supply (vaccines, PrEP, or treatment slots) assigned at Step 0. |
 | **Allocation rule** | `Random`, `Highest degree`, `Bridge nodes` | Who receives protection: untargeted (**Random**), most connected hubs first (**Highest degree**), or people with the most cross-group ties first (**Bridge nodes**). |
-| **Blocking direction** | `In`, `Out` | **In** protects uninfected recipients from acquiring infection (PrEP or vaccine). **Out** reduces onward spread from anyone who is or becomes infectious (U=U viral suppression or source control). |
+| **Blocking direction** | `In`, `Out`, `Both` | **In** protects initially uninfected recipients from acquiring infection (PrEP or vaccine). **Out** reduces onward spread preemptively across all nodes (source-control or rapid-suppression enrollment; slots on initially susceptible nodes stay latent unless infected). **Both** unlocks independent **In** and **Out** budgets, allocation rules, and effectiveness settings (colored emerald, cyan, and violet in 3D). |
 | **Prevention effectiveness** | `0%–100%` (step 1%) | How strongly protection lowers per-contact transmission risk. At `100%`, protected ties cannot transmit; below `100%`, breakthrough infections remain possible. |
 | **Recovery rate** | `0%–50%` per step (step 1%) | At `0%`, infection is chronic (SI). Above `0%`, infectious people recover each step with permanent immunity (SIR). |
 
