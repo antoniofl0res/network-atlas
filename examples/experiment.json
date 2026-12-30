@@ -1,0 +1,44 @@
+{
+  "name": "Equal-parameter protection allocation comparison",
+  "preset": "equal",
+  "baseParams": {
+    "nA": 180,
+    "nB": 60
+  },
+  "balanceMixing": "A",
+  "runs": 20,
+  "steps": 50,
+  "baseSeed": 1,
+  "seedStride": 9973,
+  "checkpoints": [25, 50],
+  "baselineArm": "baseline",
+  "arms": [
+    {
+      "id": "baseline",
+      "label": "No protection",
+      "params": {
+        "protectionBudget": 0
+      }
+    },
+    {
+      "id": "random_in",
+      "label": "Random incoming protection",
+      "params": {
+        "protectionBudget": 30,
+        "protectionRule": "random",
+        "protectionDirection": "in",
+        "protectionEffectiveness": 0.9
+      }
+    },
+    {
+      "id": "degree_in",
+      "label": "Highest-degree incoming protection",
+      "params": {
+        "protectionBudget": 30,
+        "protectionRule": "highest-degree",
+        "protectionDirection": "in",
+        "protectionEffectiveness": 0.9
+      }
+    }
+  ]
+}
