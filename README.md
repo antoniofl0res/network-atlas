@@ -18,7 +18,7 @@ An interactive 3D contact-network infection simulator built to teach how startin
   - *2022 mpox extreme-activity tail (SIR)* (`mpoxTail`)
   - *Concentrated HIV / STI core (SI)* (`hivCore`)
   - *Equal-parameter baseline (SI)* (`equal`)
-- **Population & contact controls:** `10–1,000` people per group (`step 10`, supporting up to `100:1` minority-group ratios), independent `Binomial(4k, 0.25)` target degrees (mean `k`), reciprocal cross-group mixing, and $\log_{10}(\%)$ sliders for both **initially infected** (`0%` + `0.1%–100%`) and **per-contact acquisition risk** (`0.01%–100%`).
+- **Population & contact controls:** `10–1,000` people per group (`step 10`, supporting up to `100:1` minority-group ratios), independent `Binomial(4k, 0.25)` target degrees (mean `k`), reciprocal cross-group mixing, **contact turnover (`ω`)** from `0%` (static) to `100%` (exogenous, degree- and mixing-preserving double-edge swaps per step to relax local saturation), and $\log_{10}(\%)$ sliders for both **initially infected** (`0%` + `0.1%–100%`) and **per-contact acquisition risk** (`0.01%–100%`).
 - **Protected slots (Budget × Rule × Direction × Effectiveness):**
   - **Budget:** fixed count of `0–500` protected nodes (clamped to eligible nodes).
   - **Allocation rule:** `random` (reproducible shuffle), `highest-degree` (total contacts desc, ID asc), or `bridge` (cross-group contacts desc, total degree desc, ID asc).
@@ -26,11 +26,11 @@ An interactive 3D contact-network infection simulator built to teach how startin
   - **Prevention effectiveness (`ε`):** leaky per-contact protection from `0%` to `100%` (default `100%`), scaling protected edges to $p_{\text{eff}} = p_g(1 - \varepsilon)$ (`100%` = complete blocking; `<100%` allows breakthrough infections/transmissions and keeps those ties on the live frontier).
   - Rendered with emerald rings in 3D; live frontier highlights only active transmitting → acquirable ties.
 - **Chronic SI or SIR recovery:** `recoveryRate` from `0%` (chronic SI, zero extra PRNG draws) up to `50%` per step (`S → I → R` with permanent immunity, muted-slate recovered nodes in 3D, and monotone cumulative ever-infected curves).
-- **Reproducible PRNG & paired counterfactuals (CRN):** Network construction and initial seeding use `mulberry32(seed)`. Outbreak transmissions and recoveries use a stateless infection-age counter-based PRNG (`counter-fmix32-age-v1`, iterative Murmur3 `fmix32` keyed on `(streamKey, domain, age, sourceId, targetId)` / `(streamKey, domain, age, nodeId, 0)`), giving strict Common Random Numbers (CRN) and pathwise monotonicity across paired `protectionBudget`, `protectionEffectiveness`, `pA`/`pB`, and `recoveryRate` counterfactuals in both SI and SIR. Up to `500` synchronous steps, plus a Web Worker runner (`src/experiment-worker.js`) for up to `100` replicates × `500` steps reporting mean gap and 5th–95th percentile intervals.
-- **Inspectable exports (`version: 5`):**
+- **Reproducible PRNG & paired counterfactuals (CRN):** Network construction and initial seeding use `mulberry32(seed)`. Static outbreaks (`edgeChurn = 0`) use `counter-fmix32-age-v1` (keyed on infection age); dynamic-edge outbreaks (`edgeChurn > 0`) use `counter-fmix32-step-v1` (step-keyed transmissions + exogenous `DOMAIN_REW` double-edge swaps), preserving strict Common Random Numbers (CRN) and pathwise monotonicity across paired counterfactuals. Up to `500` synchronous steps, plus a Web Worker runner (`src/experiment-worker.js`) for up to `100` replicates × `500` steps reporting mean gap and 5th–95th percentile intervals.
+- **Inspectable exports (`version: 6`):**
   - Trajectory **CSV** (`step,new_infection_A,new_infection_B,total_infected_A,total_infected_B`)
-  - Complete **scenario JSON** (`network-atlas-scenario`, v5 — full graph, per-node protection/SIR state/risk/exposure, `infectionEvents` `[{step, nodeId, sourceId}]` transmission tree, `scenario.prng` & immutable `initialConditions.randomState` stream key, metrics, mean-field reference, and history)
-  - **Repeated-experiment JSON** (`network-atlas-repeated-experiment`, v5 — per-replicate `initialRandomState`, `protectedIds`, `finalInfectedIds`, `finalRecoveredIds`, `infectionEvents`, histories, optional `scenario.description`, and summary statistics)
+  - Complete **scenario JSON** (`network-atlas-scenario`, v6 — full graph, `initialConditions.initialEdges`, per-node protection/SIR state/risk/exposure, `infectionEvents` `[{step, nodeId, sourceId}]` transmission tree, `scenario.prng` & immutable `initialConditions.randomState` stream key, metrics, mean-field reference, and history)
+  - **Repeated-experiment JSON** (`network-atlas-repeated-experiment`, v6 — per-replicate `initialRandomState`, `protectedIds`, `finalInfectedIds`, `finalRecoveredIds`, `infectionEvents`, histories, optional `scenario.description`, and summary statistics)
 
 ## Verification
 

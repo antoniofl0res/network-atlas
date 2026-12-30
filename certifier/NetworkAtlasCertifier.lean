@@ -83,9 +83,9 @@ private def parseInfectionEvents (label : String) (arr : Array Json) :
   return out
 
 private def parseInterventionParams (ver : Nat) (jp : Json) :
-    Except String (Nat × ProtectionRule × ProtectionDirection × Float × Float) := do
+    Except String (Nat × ProtectionRule × ProtectionDirection × Float × Float × Float) := do
   if ver == 1 then
-    return (0, .random, .inDir, 1.0, 0.0)
+    return (0, .random, .inDir, 1.0, 0.0, 0.0)
   else
     let budget ← asNat "parameters.protectionBudget" (← getField "parameters" jp "protectionBudget")
     let rule ← parseProtectionRule "parameters.protectionRule"
@@ -97,7 +97,11 @@ private def parseInterventionParams (ver : Nat) (jp : Json) :
     else
       pure 1.0
     let recRate ← asFloatForGate "parameters.recoveryRate" (← getField "parameters" jp "recoveryRate")
-    return (budget, rule, dir, protEff, recRate)
+    let edgeChurn ← if ver >= 6 then
+      asFloatForGate "parameters.edgeChurn" (← getField "parameters" jp "edgeChurn")
+    else
+      pure 0.0
+    return (budget, rule, dir, protEff, recRate, edgeChurn)
 
 private def groupName : Group → String
   | .A => "A"
@@ -227,16 +231,12 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
     if fmt != "network-atlas-scenario" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-scenario'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 && ver != 3 && ver != 4 && ver != 5 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, 4, or 5"
+    if ver != 1 && ver != 2 && ver != 3 && ver != 4 && ver != 5 && ver != 6 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, 4, 5, or 6"
     let isV2 := ver >= 2
     let isV3 := ver >= 3
 
     let scen ← getField "root" doc "scenario"
-    if ver >= 4 then
-      let prng ← asStr "scenario.prng" (← getField "scenario" scen "prng")
-      if prng != "counter-fmix32-age-v1" then
-        v := v.push s!"[PRNG_MISMATCH] scenario.prng='{prng}', expected='counter-fmix32-age-v1'"
     let seed ← asInt "scenario.seed" (← getField "scenario" scen "seed")
     let params ← getField "scenario" scen "parameters"
     let nA ← asNat "parameters.nA" (← getField "parameters" params "nA")
@@ -249,7 +249,12 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
     let cB ← asFloatForGate "parameters.cB" (← getField "parameters" params "cB")
     let pA ← asFloatForGate "parameters.pA" (← getField "parameters" params "pA")
     let pB ← asFloatForGate "parameters.pB" (← getField "parameters" params "pB")
-    let (protBudget, _protRule, protDir, protEff, recRate) ← parseInterventionParams ver params
+    let (protBudget, _protRule, protDir, protEff, recRate, edgeChurn) ← parseInterventionParams ver params
+    if ver >= 4 then
+      let prng ← asStr "scenario.prng" (← getField "scenario" scen "prng")
+      let expPrng := if ver >= 6 && edgeChurn > 0.0 then "counter-fmix32-step-v1" else "counter-fmix32-age-v1"
+      if prng != expPrng then
+        v := v.push s!"[PRNG_MISMATCH] scenario.prng='{prng}', expected='{expPrng}'"
     v := checkFiniteUnit v "parameters.sA" sA
     v := checkFiniteUnit v "parameters.sB" sB
     v := checkFiniteUnit v "parameters.cA" cA
@@ -258,6 +263,8 @@ private def certifyScenario (path : String) : IO (UInt32 × String) := do
     v := checkFiniteUnit v "parameters.pB" pB
     if ver >= 5 then
       v := checkFiniteUnit v "parameters.protectionEffectiveness" protEff
+    if ver >= 6 then
+      v := checkFiniteUnit v "parameters.edgeChurn" edgeChurn
     if isV2 then
       v := checkFiniteUnit v "parameters.recoveryRate" recRate
 
@@ -663,27 +670,30 @@ private def certifyExperiment (path : String) : IO (UInt32 × String) := do
     if fmt != "network-atlas-repeated-experiment" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-repeated-experiment'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 && ver != 3 && ver != 4 && ver != 5 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, 4, or 5"
+    if ver != 1 && ver != 2 && ver != 3 && ver != 4 && ver != 5 && ver != 6 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, 4, 5, or 6"
     let isV2 := ver >= 2
     let isV3 := ver >= 3
 
     let scen ← getField "root" doc "scenario"
-    if ver >= 4 then
-      let prng ← asStr "scenario.prng" (← getField "scenario" scen "prng")
-      if prng != "counter-fmix32-age-v1" then
-        v := v.push s!"[PRNG_MISMATCH] scenario.prng='{prng}', expected='counter-fmix32-age-v1'"
     let baseSeed ← asNat "scenario.baseSeed" (← getField "scenario" scen "baseSeed")
     let params ← getField "scenario" scen "parameters"
     let nA ← asNat "parameters.nA" (← getField "parameters" params "nA")
     let nB ← asNat "parameters.nB" (← getField "parameters" params "nB")
     let cA ← asFloatForGate "parameters.cA" (← getField "parameters" params "cA")
     let cB ← asFloatForGate "parameters.cB" (← getField "parameters" params "cB")
-    let (_protBudget, _protRule, _protDir, protEff, recRate) ← parseInterventionParams ver params
+    let (_protBudget, _protRule, _protDir, protEff, recRate, edgeChurn) ← parseInterventionParams ver params
+    if ver >= 4 then
+      let prng ← asStr "scenario.prng" (← getField "scenario" scen "prng")
+      let expPrng := if ver >= 6 && edgeChurn > 0.0 then "counter-fmix32-step-v1" else "counter-fmix32-age-v1"
+      if prng != expPrng then
+        v := v.push s!"[PRNG_MISMATCH] scenario.prng='{prng}', expected='{expPrng}'"
     v := checkFiniteUnit v "parameters.cA" cA
     v := checkFiniteUnit v "parameters.cB" cB
     if ver >= 5 then
       v := checkFiniteUnit v "parameters.protectionEffectiveness" protEff
+    if ver >= 6 then
+      v := checkFiniteUnit v "parameters.edgeChurn" edgeChurn
     if isV2 then
       v := checkFiniteUnit v "parameters.recoveryRate" recRate
 
@@ -960,16 +970,12 @@ private def certifyReplay (path : String) : IO (UInt32 × String) := do
     if fmt != "network-atlas-scenario" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-scenario'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 && ver != 3 && ver != 4 && ver != 5 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, 4, or 5"
+    if ver != 1 && ver != 2 && ver != 3 && ver != 4 && ver != 5 && ver != 6 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, 4, 5, or 6"
     let isV2 := ver >= 2
     let isV3 := ver >= 3
 
     let scen ← getField "root" doc "scenario"
-    if ver >= 4 then
-      let prng ← asStr "scenario.prng" (← getField "scenario" scen "prng")
-      if prng != "counter-fmix32-age-v1" then
-        v := v.push s!"[PRNG_MISMATCH] scenario.prng='{prng}', expected='counter-fmix32-age-v1'"
     let seed ← asInt "scenario.seed" (← getField "scenario" scen "seed")
     let jp ← getField "scenario" scen "parameters"
     let nA ← asNat "parameters.nA" (← getField "parameters" jp "nA")
@@ -982,22 +988,30 @@ private def certifyReplay (path : String) : IO (UInt32 × String) := do
     let cB ← asFloatForGate "parameters.cB" (← getField "parameters" jp "cB")
     let pA ← asFloatForGate "parameters.pA" (← getField "parameters" jp "pA")
     let pB ← asFloatForGate "parameters.pB" (← getField "parameters" jp "pB")
-    let (protBudget, protRule, protDir, protEff, recRate) ← parseInterventionParams ver jp
+    let (protBudget, protRule, protDir, protEff, recRate, edgeChurn) ← parseInterventionParams ver jp
+    if ver >= 4 then
+      let prng ← asStr "scenario.prng" (← getField "scenario" scen "prng")
+      let expPrng := if ver >= 6 && edgeChurn > 0.0 then "counter-fmix32-step-v1" else "counter-fmix32-age-v1"
+      if prng != expPrng then
+        v := v.push s!"[PRNG_MISMATCH] scenario.prng='{prng}', expected='{expPrng}'"
     if nA == 0 && nB == 0 then
       v := v.push "[EMPTY_INPUT] scenario has zero nodes"
       return (v, "EMPTY")
-    if !isFiniteF sA || !isFiniteF sB || !isFiniteF cA || !isFiniteF cB || !isFiniteF pA || !isFiniteF pB || !isFiniteF protEff || !isFiniteF recRate then
+    if !isFiniteF sA || !isFiniteF sB || !isFiniteF cA || !isFiniteF cB || !isFiniteF pA || !isFiniteF pB || !isFiniteF protEff || !isFiniteF recRate || !isFiniteF edgeChurn then
       v := v.push "[NON_FINITE_VALUE] non-finite parameter in scenario.parameters"
       return (v, "NON_FINITE")
     if protEff < 0.0 || protEff > 1.0 then
       v := v.push s!"[OUT_OF_RANGE] parameters.protectionEffectiveness: value {protEff} outside [0, 1]"
+      return (v, "OUT_OF_RANGE")
+    if edgeChurn < 0.0 || edgeChurn > 1.0 then
+      v := v.push s!"[OUT_OF_RANGE] parameters.edgeChurn: value {edgeChurn} outside [0, 1]"
       return (v, "OUT_OF_RANGE")
 
     let params : SimParams := {
       nA, nB, sA, sB, cA, cB, kA, kB, pA, pB,
       protectionBudget := protBudget, protectionRule := protRule,
       protectionDirection := protDir, protectionEffectiveness := protEff,
-      recoveryRate := recRate
+      recoveryRate := recRate, edgeChurn := edgeChurn
     }
     let initCond ← getField "root" doc "initialConditions"
     let expInitRand ← asInt "initialConditions.randomState" (← getField "initialConditions" initCond "randomState")
@@ -1142,14 +1156,10 @@ private def certifyExperimentReplay (path : String) : IO (UInt32 × String) := d
     if fmt != "network-atlas-repeated-experiment" then
       v := v.push s!"[FORMAT_MISMATCH] format='{fmt}', expected='network-atlas-repeated-experiment'"
     let ver ← asNat "version" (← getField "root" doc "version")
-    if ver != 1 && ver != 2 && ver != 3 && ver != 4 && ver != 5 then
-      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, 4, or 5"
+    if ver != 1 && ver != 2 && ver != 3 && ver != 4 && ver != 5 && ver != 6 then
+      v := v.push s!"[VERSION_MISMATCH] version={ver}, expected=1, 2, 3, 4, 5, or 6"
     let isV3 := ver >= 3
     let scen ← getField "root" doc "scenario"
-    if ver >= 4 then
-      let prng ← asStr "scenario.prng" (← getField "scenario" scen "prng")
-      if prng != "counter-fmix32-age-v1" then
-        v := v.push s!"[PRNG_MISMATCH] scenario.prng='{prng}', expected='counter-fmix32-age-v1'"
     let baseSeed ← asNat "scenario.baseSeed" (← getField "scenario" scen "baseSeed")
     let jp ← getField "scenario" scen "parameters"
     let nA ← asNat "parameters.nA" (← getField "parameters" jp "nA")
@@ -1162,21 +1172,29 @@ private def certifyExperimentReplay (path : String) : IO (UInt32 × String) := d
     let cB ← asFloatForGate "parameters.cB" (← getField "parameters" jp "cB")
     let pA ← asFloatForGate "parameters.pA" (← getField "parameters" jp "pA")
     let pB ← asFloatForGate "parameters.pB" (← getField "parameters" jp "pB")
-    let (protBudget, protRule, protDir, protEff, recRate) ← parseInterventionParams ver jp
+    let (protBudget, protRule, protDir, protEff, recRate, edgeChurn) ← parseInterventionParams ver jp
+    if ver >= 4 then
+      let prng ← asStr "scenario.prng" (← getField "scenario" scen "prng")
+      let expPrng := if ver >= 6 && edgeChurn > 0.0 then "counter-fmix32-step-v1" else "counter-fmix32-age-v1"
+      if prng != expPrng then
+        v := v.push s!"[PRNG_MISMATCH] scenario.prng='{prng}', expected='{expPrng}'"
     if nA == 0 && nB == 0 then
       v := v.push "[EMPTY_INPUT] experiment has zero nodes"
       return (v, "EMPTY")
-    if !isFiniteF sA || !isFiniteF sB || !isFiniteF cA || !isFiniteF cB || !isFiniteF pA || !isFiniteF pB || !isFiniteF protEff || !isFiniteF recRate then
+    if !isFiniteF sA || !isFiniteF sB || !isFiniteF cA || !isFiniteF cB || !isFiniteF pA || !isFiniteF pB || !isFiniteF protEff || !isFiniteF recRate || !isFiniteF edgeChurn then
       v := v.push "[NON_FINITE_VALUE] non-finite parameter in experiment.parameters"
       return (v, "NON_FINITE")
     if protEff < 0.0 || protEff > 1.0 then
       v := v.push s!"[OUT_OF_RANGE] parameters.protectionEffectiveness: value {protEff} outside [0, 1]"
       return (v, "OUT_OF_RANGE")
+    if edgeChurn < 0.0 || edgeChurn > 1.0 then
+      v := v.push s!"[OUT_OF_RANGE] parameters.edgeChurn: value {edgeChurn} outside [0, 1]"
+      return (v, "OUT_OF_RANGE")
     let params : SimParams := {
       nA, nB, sA, sB, cA, cB, kA, kB, pA, pB,
       protectionBudget := protBudget, protectionRule := protRule,
       protectionDirection := protDir, protectionEffectiveness := protEff,
-      recoveryRate := recRate
+      recoveryRate := recRate, edgeChurn := edgeChurn
     }
 
     let design ← getField "root" doc "design"

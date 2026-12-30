@@ -1,9 +1,11 @@
 export const GROUP = { A: 0, B: 1 };
 export const MAX_STEPS = 500;
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 export const OUTBREAK_PRNG_ID = 'counter-fmix32-age-v1';
+export const OUTBREAK_PRNG_DYNAMIC_ID = 'counter-fmix32-step-v1';
 export const DOMAIN_TX = 0x54583130;  // 'TX10'
 export const DOMAIN_REC = 0x52454330; // 'REC0'
+export const DOMAIN_REW = 0x52455730; // 'REW0'
 export const PROTECTION_RULES = ['random', 'highest-degree', 'bridge'];
 export const PROTECTION_DIRECTIONS = ['in', 'out'];
 export const DEFAULT_INTERVENTION = {
@@ -12,6 +14,7 @@ export const DEFAULT_INTERVENTION = {
   protectionDirection: 'in',
   protectionEffectiveness: 1,
   recoveryRate: 0,
+  edgeChurn: 0,
 };
 
 export const PRESETS = {
@@ -218,6 +221,10 @@ export function buildNetwork(rawParams, seed = 1) {
     ? 1
     : Number(rawParams.protectionEffectiveness);
   const protectionEffectiveness = Number.isFinite(rawEff) ? clamp(rawEff, 0, 1) : 1;
+  const rawChurn = rawParams.edgeChurn === undefined || rawParams.edgeChurn === null
+    ? 0
+    : Number(rawParams.edgeChurn);
+  const edgeChurn = Number.isFinite(rawChurn) ? clamp(rawChurn, 0, 1) : 0;
   const params = {
     ...DEFAULT_INTERVENTION,
     ...rawParams,
@@ -226,6 +233,7 @@ export function buildNetwork(rawParams, seed = 1) {
     protectionDirection: rawParams.protectionDirection === 'out' ? 'out' : 'in',
     protectionEffectiveness,
     recoveryRate: clamp(Number(rawParams.recoveryRate) || 0, 0, 0.5),
+    edgeChurn,
   };
   const random = mulberry32(seed);
   const nodes = [];
@@ -333,21 +341,119 @@ export function buildNetwork(rawParams, seed = 1) {
   allocateProtection(nodes, params, random);
 
   const streamKey = (seed ^ 0x9e3779b9) >>> 0;
+  const initialEdges = edges.map((edge) => [edge.a.id, edge.b.id]);
   const network = {
     params: { ...params },
     seed,
     nodes,
     edges,
+    initialEdges,
+    edgeKeys: null,
+    edgePools: null,
     step: 0,
     randomState: streamKey,
-    prng: OUTBREAK_PRNG_ID,
+    prng: params.edgeChurn > 0 ? OUTBREAK_PRNG_DYNAMIC_ID : OUTBREAK_PRNG_ID,
     history: [],
     infectionEvents: [],
     unmatched,
   };
+  initEdgeIndex(network);
   updateRisks(network);
   network.history.push(snapshot(network));
   return network;
+}
+
+function packEdgeKey(aId, bId, n) {
+  return aId < bId ? aId * n + bId : bId * n + aId;
+}
+
+function initEdgeIndex(network) {
+  const n = network.nodes.length;
+  const keys = new Set();
+  const pools = [[], [], []]; // 0: A-A, 1: B-B, 2: A-B
+  for (const edge of network.edges) {
+    keys.add(packEdgeKey(edge.a.id, edge.b.id, n));
+    if (edge.cross) pools[2].push(edge);
+    else if (edge.a.group === 'A') pools[0].push(edge);
+    else pools[1].push(edge);
+  }
+  network.edgeKeys = keys;
+  network.edgePools = pools;
+}
+
+function replaceNeighbor(node, oldNeighbor, newNeighbor) {
+  const idx = node.neighbors.indexOf(oldNeighbor);
+  if (idx >= 0) node.neighbors[idx] = newNeighbor;
+}
+
+export function rewireEdges(network, stepIndex = network.step) {
+  const churn = clamp(network.params.edgeChurn || 0, 0, 1);
+  if (churn <= 0) return 0;
+  if (!network.edgeKeys || !network.edgePools) initEdgeIndex(network);
+  const n = network.nodes.length;
+  const streamKey = network.randomState >>> 0;
+  const edgeKeys = network.edgeKeys;
+  let swaps = 0;
+
+  for (let poolId = 0; poolId < 3; poolId += 1) {
+    const pool = network.edgePools[poolId];
+    const m = pool.length;
+    if (m < 2) continue;
+    const attempts = Math.floor((m * churn) / 2);
+    for (let k = 0; k < attempts; k += 1) {
+      const tag = ((poolId << 24) | (k & 0xffffff)) >>> 0;
+      const h1 = hashU32(streamKey, DOMAIN_REW, stepIndex, tag, 0);
+      const h2 = hashU32(streamKey, DOMAIN_REW, stepIndex, tag, 1);
+      const i = h1 % m;
+      const j = (i + 1 + (h2 % (m - 1))) % m;
+      const e1 = pool[i];
+      const e2 = pool[j];
+      const u1 = e1.a;
+      const v1 = e1.b;
+      const u2 = e2.a;
+      const v2 = e2.b;
+
+      let x1; let y1; let x2; let y2;
+      let alt = false;
+      if (poolId < 2) {
+        const h3 = hashU32(streamKey, DOMAIN_REW, stepIndex, tag, 2);
+        alt = (h3 & 1) === 1;
+      }
+      if (alt) {
+        x1 = u1; y1 = u2;
+        x2 = v1; y2 = v2;
+      } else {
+        x1 = u1; y1 = v2;
+        x2 = u2; y2 = v1;
+      }
+      if (x1.id === y1.id || x2.id === y2.id) continue;
+      const newKey1 = packEdgeKey(x1.id, y1.id, n);
+      const newKey2 = packEdgeKey(x2.id, y2.id, n);
+      if (newKey1 === newKey2 || edgeKeys.has(newKey1) || edgeKeys.has(newKey2)) continue;
+
+      edgeKeys.delete(packEdgeKey(u1.id, v1.id, n));
+      edgeKeys.delete(packEdgeKey(u2.id, v2.id, n));
+      edgeKeys.add(newKey1);
+      edgeKeys.add(newKey2);
+
+      e1.a = x1; e1.b = y1;
+      e2.a = x2; e2.b = y2;
+
+      if (alt) {
+        replaceNeighbor(u1, v1, u2);
+        replaceNeighbor(v1, u1, v2);
+        replaceNeighbor(u2, v2, u1);
+        replaceNeighbor(v2, u2, v1);
+      } else {
+        replaceNeighbor(u1, v1, v2);
+        replaceNeighbor(v1, u1, u2);
+        replaceNeighbor(u2, v2, v1);
+        replaceNeighbor(v2, u2, u1);
+      }
+      swaps += 1;
+    }
+  }
+  return swaps;
 }
 
 export function updateRisks(network) {
@@ -389,6 +495,7 @@ export function stepOutbreak(network) {
   const eff = clamp(network.params.protectionEffectiveness ?? 1, 0, 1);
   const fullBlock = eff >= 1;
   const recoveryRate = network.params.recoveryRate || 0;
+  const dynamicEdges = (network.params.edgeChurn || 0) > 0;
   const streamKey = network.randomState >>> 0;
   const currentStep = network.step;
   const transmissions = [];
@@ -405,8 +512,8 @@ export function stepOutbreak(network) {
       if (!neighbor.infected || (fullBlock && dir === 'out' && neighbor.protected)) continue;
       const pEdge = (dir === 'out' && neighbor.protected) ? pBase * (1 - eff) : pTargetIn;
       if (pEdge <= 0) continue;
-      const age = currentStep - neighbor.infectedAt;
-      const u = uniformDraw(streamKey, DOMAIN_TX, age, neighbor.id, node.id);
+      const txKey = dynamicEdges ? currentStep : (currentStep - neighbor.infectedAt);
+      const u = uniformDraw(streamKey, DOMAIN_TX, txKey, neighbor.id, node.id);
       if (u < pEdge && (u < bestDraw || (u === bestDraw && neighbor.id < bestSource.id))) {
         bestDraw = u;
         bestSource = neighbor;
@@ -437,6 +544,7 @@ export function stepOutbreak(network) {
     node.recovered = true;
     node.recoveredAt = network.step;
   }
+  if (dynamicEdges) rewireEdges(network, currentStep);
   updateRisks(network);
   network.history.push(snapshot(network));
   return transmissions;
@@ -450,6 +558,17 @@ export function resetOutbreak(network) {
     node.recovered = false;
     node.infectedAt = node.initial ? 0 : null;
     node.recoveredAt = null;
+  }
+  if (network.initialEdges) {
+    for (const node of network.nodes) node.neighbors.length = 0;
+    network.edges = network.initialEdges.map(([aId, bId]) => {
+      const a = network.nodes[aId];
+      const b = network.nodes[bId];
+      a.neighbors.push(b);
+      b.neighbors.push(a);
+      return { a, b, cross: a.group !== b.group };
+    });
+    initEdgeIndex(network);
   }
   network.history = [];
   network.infectionEvents = [];

@@ -78,6 +78,7 @@ function buildScenarioPayload(name, params, seed, steps) {
         randomState: network.randomState,
         infectedIds: network.nodes.filter((node) => node.initial).map((node) => node.id),
         protectedIds: network.nodes.filter((node) => node.protected).map((node) => node.id),
+        initialEdges: network.initialEdges.map(([a, b]) => [a, b]),
         prevalence: initialPrevalence,
       },
       current: {
@@ -149,7 +150,12 @@ function buildExperimentPayload(name, params, baseSeed, runs, steps) {
     format: 'network-atlas-repeated-experiment',
     version: SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
-    scenario: { name, baseSeed, prng: 'counter-fmix32-age-v1', parameters: { ...params } },
+    scenario: {
+      name,
+      baseSeed,
+      prng: (params.edgeChurn || 0) > 0 ? 'counter-fmix32-step-v1' : 'counter-fmix32-age-v1',
+      parameters: { ...params },
+    },
     design: { replicates: runs, stepsPerReplicate: steps, seedIncrement: 9973 },
     summary: {
       meanGap: mean(gaps),
@@ -258,6 +264,8 @@ try {
     ['v5_in_leaky_sir', { ...PRESETS.caregiverBridge, protectionBudget: 120, protectionRule: 'highest-degree', protectionDirection: 'in', protectionEffectiveness: 0.7, recoveryRate: 0.15 }],
     ['v5_out_leaky_sir', { ...PRESETS.caregiverBridge, protectionBudget: 100, protectionRule: 'bridge', protectionDirection: 'out', protectionEffectiveness: 0.6, recoveryRate: 0.20 }],
     ['v5_zero_eff', { ...PRESETS.caregiverBridge, protectionBudget: 100, protectionRule: 'random', protectionDirection: 'in', protectionEffectiveness: 0, recoveryRate: 0 }],
+    ['v6_dynamic_si', { ...PRESETS.hivCore, edgeChurn: 0.25 }],
+    ['v6_dynamic_sir', { ...PRESETS.caregiverBridge, protectionBudget: 100, protectionRule: 'bridge', protectionDirection: 'in', protectionEffectiveness: 0.75, recoveryRate: 0.10, edgeChurn: 0.30 }],
   ];
   let sirScenario = null;
   for (const [tag, v2p] of v2Cases) {

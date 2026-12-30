@@ -64,6 +64,7 @@ When protection or recovery is active, the sidebar's **Mean-field check** switch
 | **People (A, B)** | `10–1,000` each (step 10) | Group sizes, supporting minority groups as small as 1% of the larger group. |
 | **Same-group ties** | `0%–100%` (step 1%) | Share of a group's contacts kept within its own group. Higher values mean stronger segregation; lower values mean more bridging. |
 | **Mean contacts per person** | `1–16` (step 1) | Average number of contacts per person in each group, with natural variation around that average. |
+| **Contact turnover (`ω`)** | `0%–100%` (step 1%) | Share of contacts swapped between partners each step within the same tie type (`A–A`, `B–B`, `A–B`), keeping every person's contact count and cross-group mixing fixed while reducing local saturation. |
 | **Initially infected** | `0%` or `0.1%–100%` | Starting prevalence at Step 0 on a logarithmic slider so small values (such as `0.2%` or `1%`) are easy to set. |
 | **Per-contact acquisition risk** | `0.01%–100%` | Chance that a susceptible person acquires infection from one infectious contact in a single step. |
 | **Protected slots** | `0–500` people (step 10) | Fixed intervention supply (vaccines, PrEP, or treatment slots) assigned at Step 0. |
