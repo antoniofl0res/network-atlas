@@ -239,6 +239,15 @@ th { color: var(--ink-soft); font-weight: 800; }
 .model-notes p, .model-notes li { color: var(--ink-soft); font-size: 16px; line-height: 1.75; }
 .model-notes p { margin: 0; }
 .model-notes ul { margin: 6px 0 0; padding-left: 20px; }
+.tutorial-modal { width: min(820px, calc(100% - 28px)); }
+.tutorial-body { display: grid; gap: 14px; }
+.tutorial-body > p { margin: 0; }
+.tutorial-video-wrap { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #0d2024; aspect-ratio: 16 / 9; }
+.tutorial-video { display: block; width: 100%; height: 100%; background: #0d2024; }
+.tutorial-fallback { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.tutorial-fallback a { color: var(--teal); font-weight: 600; }
+.tutorial-footer { justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.tutorial-footer a.button { text-decoration: none; }
 .equation { margin-top: 10px; padding: 12px 14px; border-radius: 9px; background: var(--scene); color: #e7f0ed; font-family: 'IBM Plex Mono', monospace; font-size: 13px; }
 .equation span { display: block; margin-top: 5px; color: #a9bfba; font-family: 'Manrope Variable', sans-serif; font-size: 10px; }
 .experiment-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 16px 0 12px; }

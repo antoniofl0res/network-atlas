@@ -7,7 +7,7 @@ import { Chart, registerables } from 'chart.js';
 import {
   createIcons, Waypoints, FlaskConical, BookOpen, RefreshCw, ChevronDown, Sigma,
   Scan, CircleHelp, MousePointer2, Play, Pause, StepForward, RotateCcw, Download,
-  UserRound, Plus, X, BarChart3, FileJson, Camera,
+  UserRound, Plus, X, BarChart3, FileJson, Camera, CirclePlay, ExternalLink,
 } from 'lucide';
 import {
   PRESETS, MAX_STEPS, SCHEMA_VERSION, OUTBREAK_PRNG_ID,
@@ -20,7 +20,7 @@ import { NetworkScene } from './scene.js';
 Chart.register(...registerables);
 Chart.defaults.font.family = "'Manrope Variable', sans-serif";
 Chart.defaults.color = '#5b716d';
-const icons = { Waypoints, FlaskConical, BookOpen, RefreshCw, ChevronDown, Sigma, Scan, CircleHelp, MousePointer2, Play, Pause, StepForward, RotateCcw, Download, UserRound, Plus, X, BarChart3, FileJson, Camera };
+const icons = { Waypoints, FlaskConical, BookOpen, RefreshCw, ChevronDown, Sigma, Scan, CircleHelp, MousePointer2, Play, Pause, StepForward, RotateCcw, Download, UserRound, Plus, X, BarChart3, FileJson, Camera, CirclePlay, ExternalLink };
 const refreshIcons = () => createIcons({ icons, attrs: { 'stroke-width': 1.8, 'aria-hidden': 'true' } });
 refreshIcons();
 
@@ -566,12 +566,16 @@ function openDialog(dialog) {
     const result = state.lastExperimentResult;
     if (result && (result.baseSeed !== state.seed || JSON.stringify(result.params) !== JSON.stringify(state.params))) resetExperimentResults();
     updateExperimentSetup();
+  } else if (dialog.id === 'tutorialDialog') {
+    const video = $('tutorialVideo');
+    if (video && !video.getAttribute('src') && video.dataset.src) video.src = video.dataset.src;
   }
   dialog.showModal();
 }
 
 function closeDialog(dialog) {
   if (dialog.id === 'experimentDialog') cancelExperiment();
+  if (dialog.id === 'tutorialDialog') $('tutorialVideo')?.pause();
   dialog.close();
 }
 
@@ -752,6 +756,7 @@ $('clearSelectionBtn').addEventListener('click', clearSelection);
 $('downloadBtn').addEventListener('click', downloadCSV);
 $('downloadScenarioBtn').addEventListener('click', downloadScenario);
 $('snapshotBtn').addEventListener('click', downloadSnapshot);
+$('openTutorialBtn').addEventListener('click', () => openDialog($('tutorialDialog')));
 $('openModelBtn').addEventListener('click', () => openDialog($('modelDialog')));
 $('openExperimentBtn').addEventListener('click', () => openDialog($('experimentDialog')));
 $('runExperimentBtn').addEventListener('click', runExperiment);
@@ -772,7 +777,10 @@ document.querySelectorAll('dialog').forEach((dialog) => {
     const rect = dialog.getBoundingClientRect();
     if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) closeDialog(dialog);
   });
-  dialog.addEventListener('cancel', () => { if (dialog.id === 'experimentDialog') cancelExperiment(); });
+  dialog.addEventListener('cancel', () => {
+    if (dialog.id === 'experimentDialog') cancelExperiment();
+    if (dialog.id === 'tutorialDialog') $('tutorialVideo')?.pause();
+  });
 });
 window.addEventListener('beforeunload', () => { cancelExperiment(); state.scene?.dispose(); });
 
