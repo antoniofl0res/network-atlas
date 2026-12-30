@@ -17,6 +17,7 @@
     </a>
     <div class="header-actions">
       <span class="model-tag"><span class="status-dot"></span><span id="modelTagLabel">Synchronous SIR model</span></span>
+      <button class="button button-quiet" id="openTutorialBtn" type="button"><i data-lucide="circle-play"></i><span>Tutorial</span></button>
       <button class="button button-quiet" id="openExperimentBtn" type="button"><i data-lucide="flask-conical"></i><span>Repeat experiment</span></button>
       <button class="button button-quiet" id="openModelBtn" type="button"><i data-lucide="book-open"></i><span>Model & assumptions</span></button>
     </div>
@@ -291,6 +292,23 @@
         <p id="replicateInterpretation"></p>
         <button class="button button-secondary full" id="downloadExperimentBtn" type="button"><i data-lucide="file-json"></i><span>Download all results (JSON)</span></button>
       </div>
+    </div>
+  </dialog>
+
+  <dialog id="tutorialDialog" class="modal tutorial-modal">
+    <div class="modal-header"><div><span class="section-kicker">Getting started</span><h2>Tutorial</h2></div><button class="icon-button dialog-close" type="button" aria-label="Close tutorial"><i data-lucide="x"></i></button></div>
+    <div class="modal-body tutorial-body">
+      <p>Watch the walkthrough video below, or open the full written guide for preset tables, leaky-protection formulas, and export schemas.</p>
+      <div class="tutorial-video-wrap">
+        <video id="tutorialVideo" class="tutorial-video" controls playsinline preload="none" data-src="https://github.com/user-attachments/assets/43b895d0-1a68-4939-ada5-dbc989a60f49">
+          Your browser cannot play embedded MP4 video. <a href="https://github.com/user-attachments/assets/43b895d0-1a68-4939-ada5-dbc989a60f49" target="_blank" rel="noopener noreferrer">Open the video directly</a>.
+        </video>
+      </div>
+      <p class="tutorial-fallback">Having trouble playing the video? <a href="https://github.com/user-attachments/assets/43b895d0-1a68-4939-ada5-dbc989a60f49" target="_blank" rel="noopener noreferrer">Watch directly on GitHub</a>.</p>
+    </div>
+    <div class="modal-footer tutorial-footer">
+      <a class="button button-secondary" href="https://github.com/antoniofl0res/network-atlas/blob/main/tutorial.md" target="_blank" rel="noopener noreferrer"><i data-lucide="external-link"></i><span>Read full written guide</span></a>
+      <button class="button button-primary dialog-close" type="button">Return to the lab</button>
     </div>
   </dialog>
 
